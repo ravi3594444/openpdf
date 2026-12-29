@@ -1,0 +1,6 @@
+{
+  "name": "PaywallLens",
+  "description": "Live Google Search grounded intelligence for discovering and auditing the most-searched paid web browser tools and extensions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
