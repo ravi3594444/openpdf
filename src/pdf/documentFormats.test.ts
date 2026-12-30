@@ -4,6 +4,7 @@ import { Document, Packer, Paragraph } from 'docx';
 import JSZip from 'jszip';
 import { PDFDocument } from 'pdf-lib';
 import {
+  applyRedactionsToRunText,
   composeRedactionSafePages,
   computeNativeImageExportScale,
   convertAnyFileToPdfBytes,
@@ -507,4 +508,202 @@ test('readXlsxWorkbook rejects legacy binary .xls cleanly and rejects invalid no
     /not a valid \.xlsx/i
   );
 });
+
+test('partial-overlap redaction scrubs the ENTIRE text run across TXT, MD, HTML, CSV, XLSX, and DOCX (never leaks proportional-font trailing digits like 789)', async () => {
+  const ssnRun: ExtractedTextRun = {
+    id: 'r-ssn',
+    text: 'Taxpayer SSN: 123-45-6789',
+    rect: { x: 0.1, y: 0.2, w: 0.4, h: 0.025 },
+    fontSizePt: 11,
+  };
+  // Deliberately cover only ~35% of the run's horizontal width (the exact proportional-font case
+  // where naive character-index slicing previously left trailing "789" in exported text!)
+  const partialRedaction: PdfAnnotation = {
+    id: 'red-partial',
+    pageId: 'p1',
+    kind: 'redact',
+    rect: { x: 0.28, y: 0.198, w: 0.14, h: 0.03 },
+    color: '#000000',
+  };
+
+  const direct = applyRedactionsToRunText(ssnRun, [partialRedaction]);
+  assert.equal(direct.redacted, true);
+  assert.equal(direct.text, '[REDACTED]');
+
+  const pages: PdfPageItem[] = [
+    { id: 'p1', sourceId: 'src1', sourcePageIndex: 0, rotation: 0, widthPt: 612, heightPt: 792 },
+  ];
+  const textRunsByPage: Record<string, ExtractedTextRun[]> = {
+    'p1:0': [
+      {
+        id: 'r-hdr',
+        text: 'Public Summary Header',
+        rect: { x: 0.1, y: 0.08, w: 0.35, h: 0.03 },
+        fontSizePt: 14,
+      },
+      ssnRun,
+    ],
+  };
+
+  const decoder = new TextDecoder();
+  for (const fmt of ['txt', 'md', 'html', 'csv'] as const) {
+    const out = await exportDocumentAsFormat({
+      format: fmt,
+      baseFileName: 'Partial-Redact.pdf',
+      pages,
+      textRunsByPage,
+      annotations: [partialRedaction],
+      formFields: [],
+      formValues: {},
+    });
+    const decoded = decoder.decode(out.bytes);
+    assert.doesNotMatch(decoded, /123|45|6789|789/, `${fmt} leaked partial SSN characters!`);
+    assert.match(decoded, /\[REDACTED\]/, `${fmt} missing [REDACTED] marker`);
+    assert.match(decoded, /Public Summary Header/, `${fmt} dropped unredacted text`);
+  }
+
+  // XLSX
+  const xlsxOut = await exportDocumentAsFormat({
+    format: 'xlsx',
+    baseFileName: 'Partial-Redact.pdf',
+    pages,
+    textRunsByPage,
+    annotations: [partialRedaction],
+    formFields: [],
+    formValues: {},
+  });
+  const sheets = await readXlsxWorkbook(xlsxOut.bytes);
+  const sheetDump = sheets.flatMap((s) => s.rows.flat()).join('\n');
+  assert.doesNotMatch(sheetDump, /123|45|6789|789/, 'XLSX leaked partial SSN characters!');
+  assert.match(sheetDump, /\[REDACTED\]/);
+
+  // DOCX
+  const docxOut = await exportDocumentAsFormat({
+    format: 'docx',
+    baseFileName: 'Partial-Redact.pdf',
+    pages,
+    textRunsByPage,
+    annotations: [partialRedaction],
+    formFields: [],
+    formValues: {},
+  });
+  const zip = await JSZip.loadAsync(docxOut.bytes);
+  const xml = await zip.file('word/document.xml')!.async('string');
+  assert.doesNotMatch(xml, /123|45|6789|789/, 'DOCX leaked partial SSN characters!');
+  assert.match(xml, /\[REDACTED\]/);
+});
+
+test('text exports honor Magic Erase, Move Region repositioning, and moved edit-text origin suppression', async () => {
+  const pages: PdfPageItem[] = [
+    { id: 'p1', sourceId: 'src1', sourcePageIndex: 0, rotation: 0, widthPt: 612, heightPt: 792 },
+  ];
+
+  const textRunsByPage: Record<string, ExtractedTextRun[]> = {
+    'p1:0': [
+      {
+        id: 'r-erased',
+        text: 'MAGIC_ERASED_SECRET_LINE',
+        rect: { x: 0.1, y: 0.1, w: 0.4, h: 0.025 },
+        fontSizePt: 11,
+      },
+      {
+        id: 'r-moved',
+        text: 'MOVED_CLAUSE_ALPHA',
+        rect: { x: 0.1, y: 0.2, w: 0.35, h: 0.025 },
+        fontSizePt: 11,
+      },
+      {
+        id: 'r-anchor',
+        text: 'MIDDLE_ANCHOR_LINE',
+        rect: { x: 0.1, y: 0.4, w: 0.35, h: 0.025 },
+        fontSizePt: 11,
+      },
+      {
+        id: 'r-edited-old',
+        text: 'STALE_PRE_MOVE_EDIT_TEXT',
+        rect: { x: 0.1, y: 0.55, w: 0.35, h: 0.025 },
+        fontSizePt: 11,
+      },
+    ],
+  };
+
+  const annotations: PdfAnnotation[] = [
+    // Magic Erase patch covering r-erased
+    {
+      id: 'ann-erase-1234',
+      pageId: 'p1',
+      kind: 'image',
+      isMagicErase: true,
+      rect: { x: 0.09, y: 0.095, w: 0.42, h: 0.035 },
+      color: '#111827',
+      imageDataUrl: 'data:image/png;base64,AA==',
+    },
+    // Move Region lifting r-moved from y=0.20 down to y=0.75 (below MIDDLE_ANCHOR_LINE)
+    {
+      id: 'move-1',
+      pageId: 'p1',
+      kind: 'move-region',
+      originRect: { x: 0.09, y: 0.195, w: 0.37, h: 0.035 },
+      rect: { x: 0.09, y: 0.745, w: 0.37, h: 0.035 },
+      color: '#111827',
+      imageDataUrl: 'data:image/png;base64,AA==',
+      backdropDataUrl: 'data:image/png;base64,AA==',
+    },
+    // Moved edit-text that originated at y=0.55 and was dragged to y=0.85
+    {
+      id: 'edit-moved-1',
+      pageId: 'p1',
+      kind: 'edit-text',
+      originRect: { x: 0.1, y: 0.55, w: 0.35, h: 0.025 },
+      rect: { x: 0.1, y: 0.85, w: 0.35, h: 0.025 },
+      text: 'UPDATED_MOVED_CLAUSE',
+      originalText: 'STALE_PRE_MOVE_EDIT_TEXT',
+      color: '#111827',
+    },
+  ];
+
+  const txtOut = await exportDocumentAsFormat({
+    format: 'txt',
+    baseFileName: 'EraseMove.pdf',
+    pages,
+    textRunsByPage,
+    annotations,
+    formFields: [],
+    formValues: {},
+  });
+  const txt = new TextDecoder().decode(txtOut.bytes);
+
+  assert.doesNotMatch(txt, /MAGIC_ERASED_SECRET_LINE/, 'Magic-erased text leaked into TXT export');
+  assert.doesNotMatch(txt, /STALE_PRE_MOVE_EDIT_TEXT/, 'Old text at moved edit-text originRect leaked');
+  assert.match(txt, /UPDATED_MOVED_CLAUSE/);
+
+  // Verify MOVED_CLAUSE_ALPHA moved AFTER MIDDLE_ANCHOR_LINE in reading order!
+  const anchorIdx = txt.indexOf('MIDDLE_ANCHOR_LINE');
+  const movedIdx = txt.indexOf('MOVED_CLAUSE_ALPHA');
+  assert.ok(anchorIdx >= 0 && movedIdx > anchorIdx, 'Moved text must appear at its new position after MIDDLE_ANCHOR_LINE');
+
+  // Now also verify that redacting the destination of a move-region scrubs the moved text!
+  const redactedDestOut = await exportDocumentAsFormat({
+    format: 'txt',
+    baseFileName: 'EraseMoveRedact.pdf',
+    pages,
+    textRunsByPage,
+    annotations: [
+      ...annotations,
+      {
+        id: 'red-dest',
+        pageId: 'p1',
+        kind: 'redact',
+        rect: { x: 0.08, y: 0.74, w: 0.4, h: 0.04 },
+        color: '#000000',
+      },
+    ],
+    formFields: [],
+    formValues: {},
+  });
+  const redactedDestTxt = new TextDecoder().decode(redactedDestOut.bytes);
+  assert.doesNotMatch(redactedDestTxt, /MOVED_CLAUSE_ALPHA/, 'Redacted moved text leaked!');
+  assert.match(redactedDestTxt, /\[REDACTED\]/);
+});
+
 

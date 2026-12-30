@@ -344,7 +344,7 @@ export function isTextRunOccludedByAnnotations(
       coverRect = ann.originRect ?? ann.rect;
     } else if (ann.kind === 'whiteout' || ann.kind === 'redact') {
       coverRect = ann.rect;
-    } else if (ann.kind === 'image' && ann.id.startsWith('ann-erase-')) {
+    } else if (ann.kind === 'image' && (ann.isMagicErase || ann.id.startsWith('ann-erase-'))) {
       coverRect = ann.rect;
     }
     if (!coverRect) continue;

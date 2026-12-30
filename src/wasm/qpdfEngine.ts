@@ -6,7 +6,11 @@
  *
  * Strictly zero-trace: every input and output file written to Emscripten's in-memory MEMFS
  * is unlinked immediately in a `finally` block, and temporary buffers are zeroized.
+ * In browsers, QPDF runs inside a dedicated background Web Worker so heavy PDF operations
+ * never freeze the UI thread.
  */
+import { runWasmExportWorkerJob } from './wasmExportClient';
+import type { WasmExportWorkerResponse } from './wasmExportWorker';
 
 interface QpdfRuntimeFs {
   writeFile: (path: string, data: Uint8Array) => void;
@@ -141,6 +145,27 @@ export async function decryptPdfLosslessWithQpdfWasm(params: {
   }
 
   const pwd = params.password ?? '';
+  if (!qpdfWasmLocationOverride && typeof window !== 'undefined') {
+    const copy = params.bytes.slice();
+    const workerResp = await runWasmExportWorkerJob<
+      Extract<WasmExportWorkerResponse, { type: 'qpdf-decrypt' }>
+    >(
+      (jobId) => ({
+        jobId,
+        type: 'qpdf-decrypt',
+        pdfBuffer: copy.buffer,
+        password: pwd,
+      }),
+      [copy.buffer]
+    );
+    if (workerResp) {
+      if (workerResp.result.ok) {
+        return { ok: true, bytes: new Uint8Array(workerResp.result.bytesBuffer) };
+      }
+      return { ok: false, reason: workerResp.result.reason };
+    }
+  }
+
   try {
     const res = await runQpdfCommand(params.bytes, (inPath, outPath) => [
       `--password=${pwd}`,
@@ -177,6 +202,28 @@ export async function optimizePdfLosslessWithQpdfWasm(
     return { bytes: pdfBytes, optimized: false };
   }
 
+  if (!qpdfWasmLocationOverride && typeof window !== 'undefined') {
+    const copy = pdfBytes.slice();
+    const workerResp = await runWasmExportWorkerJob<
+      Extract<WasmExportWorkerResponse, { type: 'qpdf-optimize' }>
+    >(
+      (jobId) => ({
+        jobId,
+        type: 'qpdf-optimize',
+        pdfBuffer: copy.buffer,
+      }),
+      [copy.buffer]
+    );
+    if (workerResp) {
+      const out = new Uint8Array(workerResp.bytesBuffer);
+      if (workerResp.optimized && out.byteLength < pdfBytes.byteLength) {
+        return { bytes: out, optimized: true };
+      }
+      out.fill(0);
+      return { bytes: pdfBytes, optimized: false };
+    }
+  }
+
   try {
     const res = await runQpdfCommand(pdfBytes, (inPath, outPath) => [
       '--object-streams=generate',
@@ -198,7 +245,7 @@ export async function optimizePdfLosslessWithQpdfWasm(
 }
 
 /**
- * Encrypts a PDF with AES-256 via QPDF WASM (used by unit tests & future PDF password protection).
+ * Encrypts a PDF with AES-256 via QPDF WASM (100% local in browser RAM).
  */
 export async function encryptPdfWithQpdfWasm(params: {
   bytes: Uint8Array;
@@ -209,6 +256,25 @@ export async function encryptPdfWithQpdfWasm(params: {
     return null;
   }
   const owner = params.ownerPassword ?? params.userPassword;
+  if (!qpdfWasmLocationOverride && typeof window !== 'undefined') {
+    const copy = params.bytes.slice();
+    const workerResp = await runWasmExportWorkerJob<
+      Extract<WasmExportWorkerResponse, { type: 'qpdf-encrypt' }>
+    >(
+      (jobId) => ({
+        jobId,
+        type: 'qpdf-encrypt',
+        pdfBuffer: copy.buffer,
+        userPassword: params.userPassword,
+        ownerPassword: owner,
+      }),
+      [copy.buffer]
+    );
+    if (workerResp) {
+      return workerResp.bytesBuffer ? new Uint8Array(workerResp.bytesBuffer) : null;
+    }
+  }
+
   try {
     const res = await runQpdfCommand(params.bytes, (inPath, outPath) => [
       '--encrypt',

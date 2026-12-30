@@ -12,6 +12,7 @@ import {
   ImageDown,
   LayoutGrid,
   Loader2,
+  Lock,
   Maximize2,
   Minus,
   PanelLeft,
@@ -52,6 +53,7 @@ interface TopBarProps {
   onOpenFileClick: () => void;
   onExportPrimary: () => void;
   onExportFormat: (format: ExportDocumentFormat) => void;
+  onProtectPdfClick: () => void;
   onPrintPdf: () => void;
   compressionPreset: CompressionPreset;
   onChangeCompressionPreset: (preset: CompressionPreset) => void;
@@ -87,6 +89,7 @@ export function TopBar({
   onOpenFileClick,
   onExportPrimary,
   onExportFormat,
+  onProtectPdfClick,
   onPrintPdf,
   compressionPreset,
   onChangeCompressionPreset,
@@ -588,8 +591,21 @@ export function TopBar({
                     </div>
                   </div>
 
-                  {/* Print Action */}
-                  <div className="pt-2 border-t border-[#F1F5F9]">
+                  {/* Protect & Print Actions */}
+                  <div className="pt-2 border-t border-[#F1F5F9] space-y-1.5">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="export-option-protect"
+                      onClick={() => chooseExport(onProtectPdfClick)}
+                      className="w-full h-8 px-2.5 rounded-md bg-[#F8FAFC] hover:bg-[#EFF6FF] border border-[#E2E8F0] hover:border-[#93C5FD] text-[11px] font-medium text-[#1F2937] inline-flex items-center justify-between"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5 text-[#4B5563]" aria-hidden="true" />
+                        <span>Protect PDF with Password</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-[#6B7280]">AES-256</span>
+                    </button>
                     <button
                       type="button"
                       role="menuitem"

@@ -170,3 +170,170 @@ test('QPDF WASM performs lossless AES-256 vector PDF decryption, rejects wrong p
     setQpdfWasmPathForTests(null);
   }
 });
+
+test('Vector-smart compression keeps pure vector text pages intact and only rasterizes image-heavy pages', async () => {
+  const {
+    buildExportedPdf,
+    createSampleContractPdf,
+    estimatePageRasterImageBytes,
+    shouldRasterizePageForCompression,
+  } = await import('../pdf/pdfEngine');
+
+  // 1. Pure-vector contract PDF has 0 raster image bytes
+  const sampleBytes = await createSampleContractPdf();
+  const sampleDoc = await PDFDocument.load(sampleBytes);
+  assert.equal(estimatePageRasterImageBytes(sampleDoc, 0), 0);
+
+  let rasterCallCount = 0;
+  const compactVectorOut = await buildExportedPdf({
+    pages: [
+      { id: 'p1', sourceId: 'src1', sourcePageIndex: 0, widthPt: 612, heightPt: 792, rotation: 0 },
+    ],
+    sourceFiles: { src1: sampleBytes },
+    annotations: [],
+    metadata: { title: '', author: '', subject: '', creator: '', producer: '', keywords: '' },
+    scrubMetadata: true,
+    compressionPreset: 'compact',
+    rasterizeRedactedPage: async () => {
+      rasterCallCount += 1;
+      return { bytes: buildUncompressedPng(16, 16), isPng: true };
+    },
+  });
+  assert.equal(rasterCallCount, 0, 'Compact mode must NOT rasterize pure-vector text pages');
+  assert.ok(compactVectorOut.byteLength > 500);
+
+  // 2. Embedded high-entropy scan/photo PDF (> 20KB compressed image stream) DOES trigger raster compression
+  const scanW = 180;
+  const scanH = 180;
+  const sig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+  const ihdr = new Uint8Array(13);
+  const ihdrView = new DataView(ihdr.buffer);
+  ihdrView.setUint32(0, scanW, false);
+  ihdrView.setUint32(4, scanH, false);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  const stride = 1 + scanW * 4;
+  const rawScan = new Uint8Array(stride * scanH);
+  let seed = 0x9e3779b9;
+  for (let y = 0; y < scanH; y += 1) {
+    const rowStart = y * stride;
+    rawScan[rowStart] = 0;
+    for (let x = 0; x < scanW; x += 1) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const idx = rowStart + 1 + x * 4;
+      rawScan[idx] = (seed >>> 24) & 0xff;
+      rawScan[idx + 1] = (seed >>> 16) & 0xff;
+      rawScan[idx + 2] = (seed >>> 8) & 0xff;
+      rawScan[idx + 3] = 255;
+    }
+  }
+  const scanChunks = [
+    sig,
+    makePngChunk('IHDR', ihdr),
+    makePngChunk('IDAT', new Uint8Array(zlib.deflateSync(rawScan, { level: 6 }))),
+    makePngChunk('IEND', new Uint8Array(0)),
+  ];
+  const noisyPng = new Uint8Array(scanChunks.reduce((s, c) => s + c.length, 0));
+  let offset = 0;
+  for (const c of scanChunks) {
+    noisyPng.set(c, offset);
+    offset += c.length;
+  }
+
+  const scanDoc = await PDFDocument.create();
+  const embeddedImg = await scanDoc.embedPng(noisyPng);
+  const scanPage = scanDoc.addPage([612, 792]);
+  scanPage.drawImage(embeddedImg, { x: 0, y: 0, width: 612, height: 792 });
+  const scanPdfBytes = await scanDoc.save();
+  const loadedScanDoc = await PDFDocument.load(scanPdfBytes);
+  const detectedImgBytes = estimatePageRasterImageBytes(loadedScanDoc, 0);
+  assert.ok(detectedImgBytes > 20_480, `Expected embedded scan image > 20KB, got ${detectedImgBytes}`);
+  assert.equal(
+    shouldRasterizePageForCompression({
+      preset: 'balanced',
+      hasRedactions: false,
+      needsRotatedFlatten: false,
+      rasterImageBytes: detectedImgBytes,
+      hasHeavyImageAnnotations: false,
+    }),
+    true
+  );
+
+  let scanRasterCalls = 0;
+  await buildExportedPdf({
+    pages: [
+      { id: 's1', sourceId: 'scan1', sourcePageIndex: 0, widthPt: 612, heightPt: 792, rotation: 0 },
+    ],
+    sourceFiles: { scan1: scanPdfBytes },
+    annotations: [],
+    metadata: { title: '', author: '', subject: '', creator: '', producer: '', keywords: '' },
+    scrubMetadata: true,
+    compressionPreset: 'balanced',
+    rasterizeRedactedPage: async () => {
+      scanRasterCalls += 1;
+      return { bytes: buildUncompressedPng(16, 16), isPng: true };
+    },
+  });
+  assert.equal(scanRasterCalls, 1, 'Balanced mode must rasterize heavy scanned/photo pages');
+
+  // 3. Redacted vector page ALWAYS rasterizes even in original preset
+  assert.equal(
+    shouldRasterizePageForCompression({
+      preset: 'original',
+      hasRedactions: true,
+      needsRotatedFlatten: false,
+      rasterImageBytes: 0,
+      hasHeavyImageAnnotations: false,
+    }),
+    true
+  );
+});
+
+test('buildExportedPdf encrypts output with AES-256 when encryptPassword is provided and fails closed if QPDF unavailable', async () => {
+  const { buildExportedPdf, createSampleContractPdf } = await import('../pdf/pdfEngine');
+  const sampleBytes = await createSampleContractPdf();
+  const qpdfWasmPath = path.resolve(
+    process.cwd(),
+    'node_modules/@neslinesli93/qpdf-wasm/dist/qpdf.wasm'
+  );
+
+  // Fail-closed when QPDF is unavailable (no path override in Node)
+  setQpdfWasmPathForTests(null);
+  await assert.rejects(
+    () =>
+      buildExportedPdf({
+        pages: [
+          { id: 'p1', sourceId: 'src1', sourcePageIndex: 0, widthPt: 612, heightPt: 792, rotation: 0 },
+        ],
+        sourceFiles: { src1: sampleBytes },
+        annotations: [],
+        metadata: { title: '', author: '', subject: '', creator: '', producer: '', keywords: '' },
+        scrubMetadata: true,
+        encryptPassword: 'my-strong-password',
+      }),
+    /never saved unencrypted/i
+  );
+
+  // Succeeds with real AES-256 when QPDF WASM is available
+  setQpdfWasmPathForTests(qpdfWasmPath);
+  try {
+    const protectedBytes = await buildExportedPdf({
+      pages: [
+        { id: 'p1', sourceId: 'src1', sourcePageIndex: 0, widthPt: 612, heightPt: 792, rotation: 0 },
+      ],
+      sourceFiles: { src1: sampleBytes },
+      annotations: [],
+      metadata: { title: '', author: '', subject: '', creator: '', producer: '', keywords: '' },
+      scrubMetadata: true,
+      encryptPassword: 'my-strong-password',
+    });
+    await assert.rejects(() => PDFDocument.load(protectedBytes, { ignoreEncryption: false }));
+    const unlocked = await decryptPdfLosslessWithQpdfWasm({
+      bytes: protectedBytes,
+      password: 'my-strong-password',
+    });
+    assert.equal(unlocked.ok, true);
+  } finally {
+    setQpdfWasmPathForTests(null);
+  }
+});

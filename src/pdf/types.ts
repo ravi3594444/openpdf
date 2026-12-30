@@ -186,6 +186,8 @@ export interface PdfAnnotation {
   backdropDataUrl?: string;
   /** True when edit-text originated from an OCR screenshot/scan run */
   isOcrEdit?: boolean;
+  /** True when this image patch was created by the local Magic Erase tool */
+  isMagicErase?: boolean;
   /** Horizontal alignment for text and screenshot edit-text blocks */
   textAlign?: 'left' | 'center' | 'right';
   /** Detected enclosing UI button/pill/card bounds for screenshot OCR edits */

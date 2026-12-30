@@ -12,6 +12,7 @@ import {
   FolderOpen,
   ImageDown,
   Images,
+  Lock,
   ShieldOff,
 } from 'lucide-react';
 import type { CompressionPreset, ExportDocumentFormat, PdfPageItem } from '../pdf/types';
@@ -37,6 +38,7 @@ interface PdfToolsHubProps {
   onSplitRange: (rangeText: string) => void;
   onExportFormat: (format: ExportDocumentFormat) => void;
   onCompressAndExport: (preset: CompressionPreset) => void;
+  onProtectPdfClick: () => void;
   onWipeSession: () => void;
   onOpenLegalRoute?: (route: 'privacy' | 'terms' | 'security') => void;
   onNavigateRoute?: (route: NavigableSiteRoute) => void;
@@ -59,6 +61,7 @@ export function PdfToolsHub({
   onSplitRange,
   onExportFormat,
   onCompressAndExport,
+  onProtectPdfClick,
   onWipeSession,
   onOpenLegalRoute,
   onNavigateRoute,
@@ -225,8 +228,8 @@ export function PdfToolsHub({
                 {compressionPreset === 'original'
                   ? 'Lossless QPDF stream optimization — preserves native vector text and forms.'
                   : compressionPreset === 'balanced'
-                    ? '150 DPI MozJPEG progressive re-encoding for crisp, email-ready scans.'
-                    : '110 DPI MozJPEG compact mode built for strict 100 KB–1 MB portal limits.'}
+                    ? 'Vector-smart: 150 DPI MozJPEG on heavy scans/photos while keeping text pages crisp.'
+                    : 'Vector-smart compact: 110 DPI MozJPEG on scans + lossless QPDF on vector text.'}
               </p>
             </div>
             <div className="space-y-2.5">
@@ -308,30 +311,41 @@ export function PdfToolsHub({
                 Rust OxiPNG and MozJPEG.
               </p>
             </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {(
-                [
-                  { id: 'png', label: `Page ${activePageNumber} PNG`, Icon: ImageDown },
-                  { id: 'jpg', label: `Page ${activePageNumber} JPG`, Icon: ImageDown },
-                  { id: 'png-zip', label: 'All PNGs .zip', Icon: FileArchive },
-                  { id: 'docx', label: 'Word .docx', Icon: FileText },
-                  { id: 'xlsx', label: 'Excel .xlsx', Icon: FileSpreadsheet },
-                  { id: 'html', label: 'HTML', Icon: FileCode2 },
-                  { id: 'md', label: 'Markdown', Icon: FileText },
-                  { id: 'txt', label: 'Text .txt', Icon: FileType },
-                ] as const
-              ).map(({ id, label, Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  disabled={pages.length === 0 || isExporting}
-                  onClick={() => onExportFormat(id)}
-                  className="h-8 px-2.5 rounded-md bg-[#F8FAFC] hover:bg-[#EFF6FF] border border-[#E2E8F0] hover:border-[#93C5FD] text-[11px] font-medium text-[#1F2937] inline-flex items-center justify-start gap-1.5 disabled:opacity-40"
-                >
-                  <Icon className="w-3.5 h-3.5 text-[#4B5563] shrink-0" aria-hidden="true" />
-                  <span className="truncate">{label}</span>
-                </button>
-              ))}
+            <div className="space-y-2">
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    { id: 'png', label: `Page ${activePageNumber} PNG`, Icon: ImageDown },
+                    { id: 'jpg', label: `Page ${activePageNumber} JPG`, Icon: ImageDown },
+                    { id: 'png-zip', label: 'All PNGs .zip', Icon: FileArchive },
+                    { id: 'docx', label: 'Word .docx', Icon: FileText },
+                    { id: 'xlsx', label: 'Excel .xlsx', Icon: FileSpreadsheet },
+                    { id: 'html', label: 'HTML', Icon: FileCode2 },
+                    { id: 'md', label: 'Markdown', Icon: FileText },
+                    { id: 'txt', label: 'Text .txt', Icon: FileType },
+                  ] as const
+                ).map(({ id, label, Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    disabled={pages.length === 0 || isExporting}
+                    onClick={() => onExportFormat(id)}
+                    className="h-8 px-2.5 rounded-md bg-[#F8FAFC] hover:bg-[#EFF6FF] border border-[#E2E8F0] hover:border-[#93C5FD] text-[11px] font-medium text-[#1F2937] inline-flex items-center justify-start gap-1.5 disabled:opacity-40"
+                  >
+                    <Icon className="w-3.5 h-3.5 text-[#4B5563] shrink-0" aria-hidden="true" />
+                    <span className="truncate">{label}</span>
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                disabled={pages.length === 0 || isExporting}
+                onClick={onProtectPdfClick}
+                className="studio-btn w-full h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 disabled:opacity-40"
+              >
+                <Lock className="w-3.5 h-3.5 text-[#4B5563]" aria-hidden="true" />
+                <span>Protect PDF with Password (AES-256)</span>
+              </button>
             </div>
           </section>
 

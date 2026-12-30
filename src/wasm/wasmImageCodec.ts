@@ -1,9 +1,11 @@
 /**
  * Lazy-loaded Rust (OxiPNG) & MozJPEG WebAssembly image compression codecs.
  * Zero bytes are downloaded on initial app boot — WASM binaries load on-demand
- * from same-origin /wasm/ ONLY when exporting PNG, JPG, Burn-In Redactions, or
- * Balanced/Compact compressed PDFs.
+ * inside a dedicated background Web Worker from same-origin /wasm/ ONLY when exporting
+ * PNG, JPG, Burn-In Redactions, or Balanced/Compact compressed PDFs.
  */
+import { runWasmExportWorkerJob } from './wasmExportClient';
+import type { WasmExportWorkerResponse } from './wasmExportWorker';
 
 type OxiPngExports = {
   optimise: (
@@ -103,6 +105,29 @@ export async function optimizePngWithRustWasm(
   if (!pngBytes || pngBytes.byteLength < 64) {
     return { bytes: pngBytes, optimized: false };
   }
+  if (typeof window !== 'undefined' && !oxiPngPromise) {
+    const copy = pngBytes.slice();
+    const workerResp = await runWasmExportWorkerJob<
+      Extract<WasmExportWorkerResponse, { type: 'oxipng-optimize' }>
+    >(
+      (jobId) => ({
+        jobId,
+        type: 'oxipng-optimize',
+        pngBuffer: copy.buffer,
+        level,
+      }),
+      [copy.buffer]
+    );
+    if (workerResp) {
+      const out = new Uint8Array(workerResp.bytesBuffer);
+      if (workerResp.optimized && out.byteLength < pngBytes.byteLength) {
+        return { bytes: out, optimized: true };
+      }
+      out.fill(0);
+      return { bytes: pngBytes, optimized: false };
+    }
+  }
+
   try {
     const codec = await loadRustOxiPngWasm();
     if (!codec) return { bytes: pngBytes, optimized: false };
@@ -119,7 +144,7 @@ export async function optimizePngWithRustWasm(
 
 /**
  * Encodes an HTML Canvas ImageData into a compact, high-sharpness progressive JPEG
- * using MozJPEG WASM (trellis quantization + optimized Huffman coding).
+ * using MozJPEG WASM (trellis quantization + optimized Huffman coding) in a background worker.
  * Returns null if WASM is unavailable so callers fall back cleanly to canvas.toBlob.
  */
 export async function encodeJpegWithMozJpegWasm(
@@ -127,6 +152,26 @@ export async function encodeJpegWithMozJpegWasm(
   quality01 = 0.88
 ): Promise<Uint8Array | null> {
   if (!imageData || imageData.width < 1 || imageData.height < 1) return null;
+  if (typeof window !== 'undefined') {
+    const rgbaCopy = new Uint8ClampedArray(imageData.data);
+    const workerResp = await runWasmExportWorkerJob<
+      Extract<WasmExportWorkerResponse, { type: 'mozjpeg-encode' }>
+    >(
+      (jobId) => ({
+        jobId,
+        type: 'mozjpeg-encode',
+        rgbaBuffer: rgbaCopy.buffer,
+        width: imageData.width,
+        height: imageData.height,
+        quality01,
+      }),
+      [rgbaCopy.buffer]
+    );
+    if (workerResp) {
+      return workerResp.bytesBuffer ? new Uint8Array(workerResp.bytesBuffer) : null;
+    }
+  }
+
   try {
     const encode = await loadMozJpegWasm();
     if (!encode) return null;

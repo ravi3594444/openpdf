@@ -1,8 +1,9 @@
 /// <reference lib="webworker" />
-import * as ort from 'onnxruntime-web';
+import * as ort from 'onnxruntime-web/wasm';
 import {
   AI_MODEL_CACHE_NAME,
   LOCAL_AI_MODELS,
+  verifyBytesSha256,
   type LocalAiModelId,
   type LocalAiModelSpec,
   type OcrEngineMode,
@@ -208,13 +209,22 @@ async function releaseInpaintSession() {
   }
 }
 
-async function fetchJsonWithCache<T>(url: string, label: string): Promise<T> {
+async function fetchJsonWithCache<T>(
+  url: string,
+  expectedSha256: string,
+  label: string
+): Promise<T> {
+  const decoder = new TextDecoder();
   if (typeof caches !== 'undefined') {
     try {
       const cache = await caches.open(AI_MODEL_CACHE_NAME);
       const cached = await cache.match(url);
       if (cached) {
-        return (await cached.json()) as T;
+        const cachedBytes = new Uint8Array(await cached.arrayBuffer());
+        if (await verifyBytesSha256(cachedBytes, expectedSha256)) {
+          return JSON.parse(decoder.decode(cachedBytes)) as T;
+        }
+        await cache.delete(url);
       }
     } catch {
       // continue to network
@@ -225,13 +235,16 @@ async function fetchJsonWithCache<T>(url: string, label: string): Promise<T> {
   if (!resp.ok) {
     throw new Error(`Could not fetch ${label} charset (HTTP ${resp.status})`);
   }
-  const text = await resp.text();
+  const rawBytes = new Uint8Array(await resp.arrayBuffer());
+  if (!(await verifyBytesSha256(rawBytes, expectedSha256))) {
+    throw new Error(`Integrity check failed for ${label} charset (SHA-256 mismatch).`);
+  }
   if (typeof caches !== 'undefined') {
     try {
       const cache = await caches.open(AI_MODEL_CACHE_NAME);
       await cache.put(
         url,
-        new Response(text, {
+        new Response(rawBytes.slice().buffer, {
           headers: { 'content-type': 'application/json' },
         })
       );
@@ -239,7 +252,7 @@ async function fetchJsonWithCache<T>(url: string, label: string): Promise<T> {
       // ignore quota errors
     }
   }
-  return JSON.parse(text) as T;
+  return JSON.parse(decoder.decode(rawBytes)) as T;
 }
 
 async function fetchModelBytesWithCache(
@@ -248,7 +261,7 @@ async function fetchModelBytesWithCache(
   progressBase: number,
   progressSpan: number
 ): Promise<Uint8Array> {
-  // 1. Check Cache API first for instant offline reloads
+  // 1. Check Cache API first for instant offline reloads (and verify SHA-256 integrity)
   if (typeof caches !== 'undefined') {
     try {
       const cache = await caches.open(AI_MODEL_CACHE_NAME);
@@ -257,18 +270,22 @@ async function fetchModelBytesWithCache(
         postMsg({
           type: 'progress',
           jobId,
-          stage: `Loading cached ${spec.label}...`,
+          stage: `Verifying cached ${spec.label}...`,
           percent: Math.round(progressBase + progressSpan * 0.6),
         });
-        const buf = await cached.arrayBuffer();
-        return new Uint8Array(buf);
+        const cachedBytes = new Uint8Array(await cached.arrayBuffer());
+        if (await verifyBytesSha256(cachedBytes, spec.sha256)) {
+          return cachedBytes;
+        }
+        // Evict corrupted or mismatched cache entry before re-fetching
+        await cache.delete(spec.url);
       }
     } catch {
       // Continue to network fetch if Cache API is unavailable
     }
   }
 
-  // 2. Stream download public ONNX weights directly in browser
+  // 2. Stream download pinned ONNX weights directly in browser
   postMsg({
     type: 'progress',
     jobId,
@@ -321,7 +338,21 @@ async function fetchModelBytesWithCache(
     bytes = new Uint8Array(await resp.arrayBuffer());
   }
 
-  // 3. Persist public model bytes into Cache API so future sessions stay instant & offline
+  // 3. Fail-closed cryptographic SHA-256 verification before caching or executing ONNX weights
+  postMsg({
+    type: 'progress',
+    jobId,
+    stage: `Verifying ${spec.label} checksum...`,
+    percent: Math.round(progressBase + progressSpan * 0.95),
+  });
+  const ok = await verifyBytesSha256(bytes, spec.sha256);
+  if (!ok) {
+    throw new Error(
+      `Integrity verification failed for ${spec.label} (SHA-256 checksum mismatch). Model load aborted.`
+    );
+  }
+
+  // 4. Persist verified model bytes into Cache API so future sessions stay instant & offline
   if (typeof caches !== 'undefined') {
     try {
       const cache = await caches.open(AI_MODEL_CACHE_NAME);
@@ -340,44 +371,9 @@ async function fetchModelBytesWithCache(
   return bytes;
 }
 
-let cachedWebGpuUsable: boolean | null = null;
-
-async function isWebGpuUsable(): Promise<boolean> {
-  if (cachedWebGpuUsable !== null) return cachedWebGpuUsable;
-  try {
-    const gpu =
-      typeof navigator !== 'undefined'
-        ? (navigator as unknown as { gpu?: { requestAdapter?: () => Promise<unknown> } }).gpu
-        : undefined;
-    if (!gpu || typeof gpu.requestAdapter !== 'function') {
-      cachedWebGpuUsable = false;
-      return false;
-    }
-    const adapter = await gpu.requestAdapter();
-    cachedWebGpuUsable = Boolean(adapter);
-  } catch {
-    cachedWebGpuUsable = false;
-  }
-  return cachedWebGpuUsable;
-}
-
 async function createSessionWithFallback(
-  modelBytes: Uint8Array,
-  preferWasmOnly = false
-): Promise<{ session: ort.InferenceSession; provider: 'webgpu' | 'wasm' }> {
-  const hasWebGpu = !preferWasmOnly && (await isWebGpuUsable());
-  if (hasWebGpu) {
-    try {
-      const session = await ort.InferenceSession.create(modelBytes, {
-        executionProviders: ['webgpu', 'wasm'],
-        graphOptimizationLevel: 'all',
-      });
-      return { session, provider: 'webgpu' };
-    } catch {
-      // Fallback cleanly to WASM
-    }
-  }
-
+  modelBytes: Uint8Array
+): Promise<{ session: ort.InferenceSession; provider: 'wasm' }> {
   const session = await ort.InferenceSession.create(modelBytes, {
     executionProviders: ['wasm'],
     graphOptimizationLevel: 'all',
@@ -455,7 +451,7 @@ async function ensureOcriaRecognizerForGroup(
   const spec = LOCAL_AI_MODELS[modelId];
   const [modelBytes, charset] = await Promise.all([
     fetchModelBytesWithCache(spec, jobId, progressBase, progressSpan),
-    fetchJsonWithCache<string[]>(spec.charsetUrl!, spec.label),
+    fetchJsonWithCache<string[]>(spec.charsetUrl!, spec.charsetSha256!, spec.label),
   ]);
 
   postMsg({
@@ -466,7 +462,7 @@ async function ensureOcriaRecognizerForGroup(
   });
 
   // Note: u8 quantized ConvInteger/QLinearConv ops run fastest & most reliably on WASM SIMD
-  const created = await createSessionWithFallback(modelBytes, true);
+  const created = await createSessionWithFallback(modelBytes);
   const session = created.session;
 
   // Probe timestep stride once using [1, 1, 48, 64] (exact match to LiteParse rec.rs)

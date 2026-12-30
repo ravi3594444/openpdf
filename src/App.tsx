@@ -26,12 +26,16 @@ const PasswordUnlockModal = lazy(() =>
 const PdfToolsHub = lazy(() =>
   import('./components/PdfToolsHub').then((m) => ({ default: m.PdfToolsHub }))
 );
+const ProtectPdfModal = lazy(() =>
+  import('./components/ProtectPdfModal').then((m) => ({ default: m.ProtectPdfModal }))
+);
 const SignatureModal = lazy(() =>
   import('./components/SignatureModal').then((m) => ({ default: m.SignatureModal }))
 );
 const ToolLandingView = lazy(() =>
   import('./components/ToolLandingView').then((m) => ({ default: m.ToolLandingView }))
 );
+import { releaseWasmExportWorker } from './wasm/wasmExportClient';
 import {
   TOOL_LANDING_BY_SLUG,
   buildAbsoluteUrl,
@@ -721,6 +725,7 @@ export default function App() {
   );
   const [signatureModalOpen, setSignatureModalOpen] = useState(false);
   const [newBlankModalOpen, setNewBlankModalOpen] = useState(false);
+  const [protectModalOpen, setProtectModalOpen] = useState(false);
   const [pendingImageDataUrl, setPendingImageDataUrl] = useState<string | null>(null);
   const [pendingImageAspectRatio, setPendingImageAspectRatio] = useState<number>(1.4);
   const [cropFillMode, setCropFillMode] = useState<'auto' | string>('auto');
@@ -923,6 +928,7 @@ export default function App() {
       setIdleRemainingMs(IDLE_WIPE_DURATION_MS);
 
       await releaseAiWorkerMemory();
+      releaseWasmExportWorker();
       const { clearedStorageKeys, preservedCaches } = await purgeBrowserSessionTraces();
       refreshCachedAiSummary();
       flashNotice(
@@ -1993,7 +1999,8 @@ export default function App() {
   const handleExportPdf = async (
     subsetPages?: PdfPageItem[],
     customName?: string,
-    presetOverride?: CompressionPreset
+    presetOverride?: CompressionPreset,
+    encryptPassword?: string
   ) => {
     if (document.activeElement instanceof HTMLTextAreaElement) {
       document.activeElement.blur();
@@ -2003,6 +2010,7 @@ export default function App() {
     const targetPages = subsetPages ?? pagesRef.current;
     if (targetPages.length === 0) return;
     const effectivePreset = presetOverride ?? compressionPreset;
+    const cleanPassword = encryptPassword?.trim() || undefined;
     setIsExporting(true);
     try {
       const pdfBytes = await buildExportedPdf({
@@ -2013,6 +2021,7 @@ export default function App() {
         metadata,
         scrubMetadata,
         compressionPreset: effectivePreset,
+        encryptPassword: cleanPassword,
         renderUnicodeTextPatch: renderUnicodeTextPatchCanvas,
         rasterizeRedactedPage: async (pageItem, pageAnns, opts, overrideSourceBytes) =>
           rasterizePageWithBurnedRedactions({
@@ -2024,20 +2033,29 @@ export default function App() {
             quality: opts?.quality ?? 0.92,
           }),
       });
-      const rawName = customName ?? (fileName.trim() || 'edited-document.pdf');
+      const baseDefaultName = fileName.trim() || 'edited-document.pdf';
+      const rawName =
+        customName ??
+        (cleanPassword
+          ? `${baseDefaultName.replace(/\.pdf$/i, '')}-protected.pdf`
+          : baseDefaultName);
       const outName = rawName.toLowerCase().endsWith('.pdf') ? rawName : `${rawName}.pdf`;
       const exportedSize = pdfBytes.byteLength;
       triggerBinaryDownload(pdfBytes, outName, 'application/pdf');
       pdfBytes.fill(0);
 
       setLastExportedBytes(exportedSize);
-      const redCount = annotations.filter(
+      const redCount = latestAnnotations.filter(
         (a) => a.kind === 'redact' && targetPages.some((p) => p.id === a.pageId)
       ).length;
 
       if (autoWipeAfterExport && !subsetPages) {
         await handleZeroTraceWipe(
           `Exported ${outName} (${formatBytes(exportedSize)}) & auto-wiped RAM and browser cache.`
+        );
+      } else if (cleanPassword) {
+        flashNotice(
+          `Exported ${outName} (${formatBytes(exportedSize)} · AES-256 encrypted) locally.`
         );
       } else {
         flashNotice(
@@ -2146,16 +2164,26 @@ export default function App() {
     customName?: string,
     imageFormat: 'png' | 'jpg' = 'png'
   ) => {
-    if (!activePage) return;
+    if (document.activeElement instanceof HTMLTextAreaElement) {
+      document.activeElement.blur();
+      await new Promise((r) => window.setTimeout(r, 0));
+    }
+    const currentPages = pagesRef.current;
+    const currentActiveId = activePageIdRef.current;
+    const targetPage =
+      currentPages.find((p) => p.id === currentActiveId) ?? currentPages[0] ?? null;
+    if (!targetPage) return;
+    const latestAnnotations = annotationsRef.current;
+    const currentPageIdx = Math.max(0, currentPages.findIndex((p) => p.id === targetPage.id));
     setIsExporting(true);
     try {
-      const pageAnns = annotations.filter((a) => a.pageId === activePage.id);
-      const rawSource = sourceFiles[activePage.sourceId];
+      const pageAnns = latestAnnotations.filter((a) => a.pageId === targetPage.id);
+      const rawSource = sourceFiles[targetPage.sourceId];
       const flattenedSource =
-        rawSource && activePage.sourcePageIndex !== -1
+        rawSource && targetPage.sourcePageIndex !== -1
           ? await flattenFormValuesIntoPdfBytes(rawSource, formValues)
           : rawSource;
-      const canvasEl = pageCanvasesRef.current.get(activePage.id);
+      const canvasEl = pageCanvasesRef.current.get(targetPage.id);
       const rawNativeScale = canvasEl?.dataset.nativePxPerPt
         ? Number(canvasEl.dataset.nativePxPerPt)
         : undefined;
@@ -2165,7 +2193,7 @@ export default function App() {
       });
       const isJpg = imageFormat === 'jpg';
       const { bytes } = await rasterizePageWithBurnedRedactions({
-        pageItem: activePage,
+        pageItem: targetPage,
         sourceBytes: flattenedSource,
         pageAnnotations: pageAnns,
         format: isJpg ? 'jpeg' : 'png',
@@ -2180,9 +2208,9 @@ export default function App() {
       const ext = isJpg ? 'jpg' : 'png';
       const outName =
         customName ??
-        (pages.length === 1 && sourceDocumentFormat === 'image'
+        (currentPages.length === 1 && sourceDocumentFormat === 'image'
           ? `${baseName}-edited.${ext}`
-          : `${baseName}-page-${activePageNumber}.${ext}`);
+          : `${baseName}-page-${currentPageIdx + 1}.${ext}`);
       triggerBinaryDownload(bytes, outName, isJpg ? 'image/jpeg' : 'image/png');
       bytes.fill(0);
       setLastExportedBytes(exportedSize);
@@ -2206,7 +2234,13 @@ export default function App() {
   };
 
   const handleExportDocumentFormat = async (format: ExportDocumentFormat) => {
-    if (pages.length === 0) return;
+    if (document.activeElement instanceof HTMLTextAreaElement) {
+      document.activeElement.blur();
+      await new Promise((r) => window.setTimeout(r, 0));
+    }
+    const latestPages = pagesRef.current;
+    const latestAnnotations = annotationsRef.current;
+    if (latestPages.length === 0) return;
     if (format === 'pdf') {
       await handleExportPdf();
       return;
@@ -2224,7 +2258,7 @@ export default function App() {
     try {
       // Ensure every page's text runs are indexed locally before composing non-PDF exports
       const completeTextRuns: Record<string, ExtractedTextRun[]> = { ...textRunsByPage };
-      for (const p of pages) {
+      for (const p of latestPages) {
         const key = getPageTextRunsCacheKey(p);
         if (!completeTextRuns[key]) {
           try {
@@ -2239,7 +2273,7 @@ export default function App() {
       }
 
       const rasterizePagePng = async (pageItem: PdfPageItem) => {
-        const pageAnns = annotations.filter((a) => a.pageId === pageItem.id);
+        const pageAnns = latestAnnotations.filter((a) => a.pageId === pageItem.id);
         const rawSource = sourceFiles[pageItem.sourceId];
         const flattenedSource =
           rawSource && pageItem.sourcePageIndex !== -1
@@ -2269,9 +2303,9 @@ export default function App() {
       const exported = await exportDocumentAsFormat({
         format,
         baseFileName: fileName.trim() || 'document.pdf',
-        pages,
+        pages: latestPages,
         textRunsByPage: completeTextRuns,
-        annotations,
+        annotations: latestAnnotations,
         formFields,
         formValues,
         metadata,
@@ -2284,7 +2318,7 @@ export default function App() {
       exported.bytes.fill(0);
       setLastExportedBytes(exportedSize);
 
-      const redCount = annotations.filter((a) => a.kind === 'redact').length;
+      const redCount = latestAnnotations.filter((a) => a.kind === 'redact').length;
       if (autoWipeAfterExport) {
         await handleZeroTraceWipe(
           `Released ${exported.fileName} (${formatBytes(exportedSize)}) & auto-wiped RAM and cache.`
@@ -2811,6 +2845,7 @@ export default function App() {
             id,
             pageId,
             kind: 'image',
+            isMagicErase: true,
             rect: res.patchRect,
             color: '#111827',
             imageDataUrl: res.patchDataUrl,
@@ -3310,6 +3345,7 @@ export default function App() {
           }
         }}
         onExportFormat={(fmt) => void handleExportDocumentFormat(fmt)}
+        onProtectPdfClick={() => setProtectModalOpen(true)}
         onPrintPdf={() => void handlePrintPdf()}
         compressionPreset={compressionPreset}
         onChangeCompressionPreset={setCompressionPreset}
@@ -3413,6 +3449,7 @@ export default function App() {
               setCompressionPreset(preset);
               void handleExportPdf(undefined, undefined, preset);
             }}
+            onProtectPdfClick={() => setProtectModalOpen(true)}
             onWipeSession={() => void handleZeroTraceWipe()}
             onOpenLegalRoute={navigateToRoute}
             onNavigateRoute={navigateToRoute}
@@ -3614,6 +3651,7 @@ export default function App() {
                 lastExportedBytes={lastExportedBytes}
                 isExporting={isExporting}
                 onExportFormat={(fmt) => void handleExportDocumentFormat(fmt)}
+                onProtectPdfClick={() => setProtectModalOpen(true)}
                 onPrintPdf={() => void handlePrintPdf()}
                 metadata={metadata}
                 onChangeMetadata={(patch) => setMetadata((prev) => ({ ...prev, ...patch }))}
@@ -3760,6 +3798,18 @@ export default function App() {
             progressText={pendingEncryptedPdf.progressText}
             onSubmitPassword={(pwd) => void handleSubmitPdfPassword(pwd)}
             onCancel={handleCancelPdfPassword}
+          />
+        </Suspense>
+      )}
+
+      {protectModalOpen && (
+        <Suspense fallback={null}>
+          <ProtectPdfModal
+            isOpen={protectModalOpen}
+            fileName={fileName}
+            isExporting={isExporting}
+            onExportProtected={(pwd) => handleExportPdf(undefined, undefined, undefined, pwd)}
+            onClose={() => setProtectModalOpen(false)}
           />
         </Suspense>
       )}

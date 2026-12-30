@@ -1238,61 +1238,49 @@ function rectsOverlap(a: NormalizedRect, b: NormalizedRect, pad = 0.002): boolea
   return ix > 0 && iy > 0;
 }
 
+function rectOverlapFractionOfTarget(cover: NormalizedRect, target: NormalizedRect): number {
+  const targetArea = target.w * target.h;
+  if (!Number.isFinite(targetArea) || targetArea <= 1e-8) return 0;
+  const ix0 = Math.max(cover.x, target.x);
+  const iy0 = Math.max(cover.y, target.y);
+  const ix1 = Math.min(cover.x + cover.w, target.x + target.w);
+  const iy1 = Math.min(cover.y + cover.h, target.y + target.h);
+  if (ix1 <= ix0 || iy1 <= iy0) return 0;
+  return ((ix1 - ix0) * (iy1 - iy0)) / targetArea;
+}
+
+function isMagicEraseAnnotation(ann: PdfAnnotation): boolean {
+  return Boolean(ann.isMagicErase || (ann.kind === 'image' && ann.id.startsWith('ann-erase-')));
+}
+
+function clampNorm01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
 /**
- * Scrub any portion of a text run covered by one or more redaction rectangles.
- * If a redaction box covers >= 65% of the run's horizontal span, replace the whole run
- * with [REDACTED]; otherwise replace only the proportionally overlapped substring cleanly.
+ * Fail-closed redaction scrubbing for text-based exports (TXT, MD, HTML, CSV, XLSX, DOCX).
+ * Proportional PDF fonts have variable glyph widths, kerning, and ligatures, so estimating
+ * character indices from bounding-box fractions can leak trailing characters (e.g. SSN digits).
+ * On ANY overlap with a redaction rectangle, replace the entire text run with '[REDACTED]'.
  */
-function applyRedactionsToRunText(
+export function applyRedactionsToRunText(
   run: ExtractedTextRun,
   redactions: PdfAnnotation[]
 ): { text: string; redacted: boolean } {
-  const overlapping = redactions.filter((r) => rectsOverlap(r.rect, run.rect, 0.002));
-  if (overlapping.length === 0) {
+  const overlapsRedaction = redactions.some((r) => rectsOverlap(r.rect, run.rect, 0.002));
+  if (!overlapsRedaction) {
     return { text: run.text, redacted: false };
   }
-
-  const len = run.text.length;
-  if (len === 0 || run.rect.w <= 0) {
-    return { text: '[REDACTED]', redacted: true };
-  }
-
-  const masked = new Array<boolean>(len).fill(false);
-  for (const red of overlapping) {
-    const relStart = Math.max(0, (red.rect.x - run.rect.x) / run.rect.w);
-    const relEnd = Math.min(1, (red.rect.x + red.rect.w - run.rect.x) / run.rect.w);
-    const coverRatio = Math.max(0, relEnd - relStart);
-    if (coverRatio >= 0.65) {
-      return { text: '[REDACTED]', redacted: true };
-    }
-    const startIdx = Math.max(0, Math.floor(relStart * len));
-    const endIdx = Math.min(len, Math.ceil(relEnd * len));
-    for (let i = startIdx; i < endIdx; i += 1) {
-      masked[i] = true;
-    }
-  }
-
-  let out = '';
-  let inMask = false;
-  for (let i = 0; i < len; i += 1) {
-    if (masked[i]) {
-      if (!inMask) {
-        out += '[REDACTED]';
-        inMask = true;
-      }
-    } else {
-      out += run.text[i];
-      inMask = false;
-    }
-  }
-  return { text: out, redacted: true };
+  return { text: '[REDACTED]', redacted: true };
 }
 
 /**
  * Build a reading-order, redaction-safe representation of every page in the active document:
- * - Replaces original text runs covered by 'edit-text' annotations with the user's new text.
- * - Strictly scrubs any text covered by 'redact' annotations to '[REDACTED]' so ZERO secrets leak!
- * - Appends standalone 'text' annotations and filled AcroForm values.
+ * - Replaces original text runs covered by 'edit-text' annotations (at rect OR originRect) with the user's new text.
+ * - Strictly scrubs any text run overlapped by 'redact' annotations to '[REDACTED]' (fail-closed whole-run replacement).
+ * - Suppresses text runs erased by 'whiteout' or 'magic-erase' patches.
+ * - Repositions text runs lifted by 'move-region' from originRect to destination rect (and suppresses occluded runs at destination).
+ * - Appends standalone 'text' annotations and filled AcroForm values (also checked against redactions & erasers).
  */
 export function composeRedactionSafePages(params: {
   pages: PdfPageItem[];
@@ -1305,8 +1293,14 @@ export function composeRedactionSafePages(params: {
 
   return pages.map((page, pageIdx) => {
     const pageAnns = annotations.filter((a) => a.pageId === page.id);
+    const annOrderIndex = new Map<string, number>();
+    pageAnns.forEach((a, idx) => annOrderIndex.set(a.id, idx));
+
     const redactions = pageAnns.filter((a) => a.kind === 'redact');
     const whiteouts = pageAnns.filter((a) => a.kind === 'whiteout');
+    const magicErases = pageAnns.filter((a) => isMagicEraseAnnotation(a));
+    const erasers = [...whiteouts, ...magicErases];
+    const moveRegions = pageAnns.filter((a) => a.kind === 'move-region' && a.originRect != null);
     const editTexts = pageAnns.filter((a) => a.kind === 'edit-text');
     const addedTexts = pageAnns.filter((a) => a.kind === 'text' && a.text?.trim());
     const hasVisualBurnIn = pageAnns.some(
@@ -1316,6 +1310,15 @@ export function composeRedactionSafePages(params: {
         a.kind === 'ink' ||
         a.kind === 'watermark'
     );
+
+    const isErasedAfter = (targetRect: NormalizedRect, targetAnnId?: string): boolean => {
+      const targetIdx = targetAnnId !== undefined ? (annOrderIndex.get(targetAnnId) ?? -1) : -1;
+      return erasers.some((er) => {
+        const erIdx = annOrderIndex.get(er.id) ?? 0;
+        if (targetIdx >= 0 && erIdx <= targetIdx) return false;
+        return rectsOverlap(er.rect, targetRect, 0.001);
+      });
+    };
 
     const runs =
       textRunsByPage[getPageTextRunsCacheKey(page)] ??
@@ -1336,8 +1339,12 @@ export function composeRedactionSafePages(params: {
     let redactionHits = 0;
 
     for (const run of runs) {
-      // Check if an edit-text annotation replaces this run
-      const matchingEdit = editTexts.find((e) => rectsOverlap(e.rect, run.rect, 0.005));
+      // Check if an edit-text annotation replaces this run (at either its current rect OR its original originRect)
+      const matchingEdit = editTexts.find(
+        (e) =>
+          rectsOverlap(e.rect, run.rect, 0.005) ||
+          (e.originRect != null && rectsOverlap(e.originRect, run.rect, 0.005))
+      );
       if (matchingEdit) {
         if (!consumedEditIds.has(matchingEdit.id)) {
           consumedEditIds.add(matchingEdit.id);
@@ -1352,7 +1359,7 @@ export function composeRedactionSafePages(params: {
               fontSizePt: matchingEdit.fontSize ?? run.fontSizePt,
               isBold: matchingEdit.fontWeight === 'bold',
             });
-          } else if (matchingEdit.text?.trim()) {
+          } else if (!isErasedAfter(matchingEdit.rect, matchingEdit.id) && matchingEdit.text?.trim()) {
             chunks.push({
               y: matchingEdit.rect.y,
               x: matchingEdit.rect.x,
@@ -1366,13 +1373,67 @@ export function composeRedactionSafePages(params: {
         continue;
       }
 
-      // Skip runs covered by whiteout boxes
-      if (whiteouts.some((w) => rectsOverlap(w.rect, run.rect, 0.001))) {
+      // Check if a move-region lifted this run from its originRect to a new destination rect
+      const liftingMove = moveRegions.find(
+        (m) => m.originRect && rectOverlapFractionOfTarget(m.originRect, run.rect) >= 0.35
+      );
+      if (liftingMove && liftingMove.originRect) {
+        const dx = liftingMove.rect.x - liftingMove.originRect.x;
+        const dy = liftingMove.rect.y - liftingMove.originRect.y;
+        const movedRect: NormalizedRect = {
+          x: clampNorm01(run.rect.x + dx),
+          y: clampNorm01(run.rect.y + dy),
+          w: run.rect.w,
+          h: run.rect.h,
+        };
+        const movedRun: ExtractedTextRun = { ...run, rect: movedRect };
+        const scrubbedMoved = applyRedactionsToRunText(movedRun, redactions);
+        if (scrubbedMoved.redacted) {
+          redactionHits += 1;
+          chunks.push({
+            y: movedRect.y,
+            x: movedRect.x,
+            right: movedRect.x + movedRect.w,
+            text: '[REDACTED]',
+            fontSizePt: run.fontSizePt,
+            isBold: run.fontWeight === 'bold',
+          });
+        } else if (!isErasedAfter(movedRect, liftingMove.id) && scrubbedMoved.text.trim()) {
+          chunks.push({
+            y: movedRect.y,
+            x: movedRect.x,
+            right: movedRect.x + movedRect.w,
+            text: scrubbedMoved.text,
+            fontSizePt: run.fontSizePt,
+            isBold: run.fontWeight === 'bold',
+          });
+        }
         continue;
       }
 
+      // Redaction always takes highest precedence (Pass 3) over native text runs
       const scrubbed = applyRedactionsToRunText(run, redactions);
-      if (scrubbed.redacted) redactionHits += 1;
+      if (scrubbed.redacted) {
+        redactionHits += 1;
+        chunks.push({
+          y: run.rect.y,
+          x: run.rect.x,
+          right: run.rect.x + run.rect.w,
+          text: scrubbed.text,
+          fontSizePt: run.fontSizePt,
+          isBold: run.fontWeight === 'bold',
+        });
+        continue;
+      }
+
+      // Skip runs erased by whiteout, magic-erase, or covered by an opaque moved cutout landing on top
+      if (isErasedAfter(run.rect)) {
+        continue;
+      }
+      if (moveRegions.some((m) => rectOverlapFractionOfTarget(m.rect, run.rect) >= 0.35)) {
+        continue;
+      }
+
       if (scrubbed.text.trim()) {
         chunks.push({
           y: run.rect.y,
@@ -1398,7 +1459,7 @@ export function composeRedactionSafePages(params: {
           fontSizePt: edit.fontSize ?? 11,
           isBold: edit.fontWeight === 'bold',
         });
-      } else if (edit.text?.trim()) {
+      } else if (!isErasedAfter(edit.rect, edit.id) && edit.text?.trim()) {
         chunks.push({
           y: edit.rect.y,
           x: edit.rect.x,
@@ -1410,7 +1471,7 @@ export function composeRedactionSafePages(params: {
       }
     }
 
-    // Add standalone user text boxes (also checked against redactions!)
+    // Add standalone user text boxes (also checked against redactions & later erasers!)
     for (const note of addedTexts) {
       if (redactions.some((r) => rectsOverlap(r.rect, note.rect, 0.002))) {
         redactionHits += 1;
@@ -1422,7 +1483,7 @@ export function composeRedactionSafePages(params: {
           fontSizePt: note.fontSize ?? 11,
           isBold: note.fontWeight === 'bold',
         });
-      } else if (note.text?.trim()) {
+      } else if (!isErasedAfter(note.rect, note.id) && note.text?.trim()) {
         chunks.push({
           y: note.rect.y,
           x: note.rect.x,
@@ -1445,6 +1506,9 @@ export function composeRedactionSafePages(params: {
       if (!strVal) continue;
       const isFieldRedacted =
         field.rect && redactions.some((r) => rectsOverlap(r.rect, field.rect!, 0.002));
+      if (!isFieldRedacted && field.rect && isErasedAfter(field.rect)) {
+        continue;
+      }
       chunks.push({
         y: field.rect?.y ?? 0.95,
         x: field.rect?.x ?? 0.05,

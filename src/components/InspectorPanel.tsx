@@ -16,6 +16,7 @@ import {
   FileType,
   Highlighter,
   ImageDown,
+  Lock,
   Minus,
   Plus,
   Printer,
@@ -101,6 +102,7 @@ interface InspectorPanelProps {
   lastExportedBytes: number | null;
   isExporting: boolean;
   onExportFormat: (format: ExportDocumentFormat) => void;
+  onProtectPdfClick: () => void;
   onPrintPdf: () => void;
   metadata: PdfMetadataInfo;
   onChangeMetadata: (patch: Partial<PdfMetadataInfo>) => void;
@@ -169,6 +171,7 @@ export const InspectorPanel = memo(function InspectorPanel({
   lastExportedBytes,
   isExporting,
   onExportFormat,
+  onProtectPdfClick,
   onPrintPdf,
   metadata,
   onChangeMetadata,
@@ -1645,15 +1648,26 @@ export const InspectorPanel = memo(function InspectorPanel({
                     ))}
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={pages.length === 0 || isExporting}
-                    onClick={onPrintPdf}
-                    className="studio-btn w-full h-8 px-3 rounded-md inline-flex items-center justify-center gap-1.5 text-xs font-medium text-[#111827] disabled:opacity-40"
-                  >
-                    <Printer className="w-3.5 h-3.5 text-[#4B5563]" aria-hidden="true" />
-                    <span>Print Edited PDF (Ctrl+P)</span>
-                  </button>
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      disabled={pages.length === 0 || isExporting}
+                      onClick={onProtectPdfClick}
+                      className="studio-btn w-full h-8 px-3 rounded-md inline-flex items-center justify-center gap-1.5 text-xs font-medium text-[#111827] disabled:opacity-40"
+                    >
+                      <Lock className="w-3.5 h-3.5 text-[#4B5563]" aria-hidden="true" />
+                      <span>Protect PDF with Password (AES-256)</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={pages.length === 0 || isExporting}
+                      onClick={onPrintPdf}
+                      className="studio-btn w-full h-8 px-3 rounded-md inline-flex items-center justify-center gap-1.5 text-xs font-medium text-[#111827] disabled:opacity-40"
+                    >
+                      <Printer className="w-3.5 h-3.5 text-[#4B5563]" aria-hidden="true" />
+                      <span>Print Edited PDF (Ctrl+P)</span>
+                    </button>
+                  </div>
 
                   <p className="text-[11px] text-[#6B7280] leading-relaxed">
                     Edits &amp; forms are preserved and any redactions are scrubbed to{' '}
@@ -1701,8 +1715,8 @@ export const InspectorPanel = memo(function InspectorPanel({
                     {compressionPreset === 'original'
                       ? 'Lossless vector PDF with QPDF stream optimization (redactions burn at 2× OxiPNG).'
                       : compressionPreset === 'balanced'
-                        ? '150 DPI MozJPEG progressive re-encoding — shrinks heavy scans cleanly.'
-                        : '110 DPI MozJPEG compact mode — built for strict 100 KB–1 MB portal limits.'}
+                        ? 'Vector-smart: re-encodes heavy scans/photos at 150 DPI MozJPEG while preserving crisp text pages.'
+                        : 'Vector-smart compact: 110 DPI MozJPEG on image-heavy pages + QPDF lossless compression on vector text.'}
                   </p>
 
                   {lastExportedBytes !== null && (

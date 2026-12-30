@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PDFDocument } from 'pdf-lib';
+import { inflateSync } from 'node:zlib';
+import {
+  PDFArray,
+  PDFDict,
+  PDFDocument,
+  PDFName,
+  PDFRawStream,
+  PDFString,
+  StandardFonts,
+} from 'pdf-lib';
 import {
   computeInkBounds,
   getDisplayDimensions,
@@ -213,4 +222,199 @@ test('buildExportedPdf embeds gradient backdropDataUrl behind edit-text annotati
   assert.equal(reloaded.getPageCount(), 1);
   assert.ok(exported.length > 800);
 });
+
+function decodePdfHexStrings(text: string): string {
+  const decodedParts: string[] = [];
+  const hexRe = /<([0-9A-Fa-f\s]{2,})>/g;
+  let m: RegExpExecArray | null;
+  while ((m = hexRe.exec(text)) !== null) {
+    const clean = m[1].replace(/\s+/g, '');
+    const padded = clean.length % 2 === 1 ? `${clean}0` : clean;
+    try {
+      decodedParts.push(Buffer.from(padded, 'hex').toString('latin1'));
+    } catch {
+      // ignore invalid hex
+    }
+  }
+  return decodedParts.join('');
+}
+
+async function extractAllTextAndObjectDumpFromPdf(pdfBytes: Uint8Array): Promise<{
+  dump: string;
+  pageObjectCount: number;
+}> {
+  const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
+  const parts: string[] = [Buffer.from(pdfBytes).toString('latin1')];
+  let pageObjectCount = 0;
+
+  for (const [, obj] of doc.context.enumerateIndirectObjects()) {
+    const objStr = obj.toString();
+    parts.push(objStr, decodePdfHexStrings(objStr));
+    if (obj instanceof PDFDict) {
+      const t = obj.get(PDFName.of('Type'));
+      if (t === PDFName.of('Page')) {
+        pageObjectCount += 1;
+      }
+    }
+    if (obj instanceof PDFRawStream) {
+      parts.push(obj.dict.toString());
+      const raw = obj.getContents();
+      const rawLatin1 = Buffer.from(raw).toString('latin1');
+      parts.push(rawLatin1, decodePdfHexStrings(rawLatin1));
+      try {
+        const inflated = inflateSync(raw).toString('latin1');
+        parts.push(inflated, decodePdfHexStrings(inflated));
+      } catch {
+        // Not a Flate-compressed stream (e.g. PNG/JPEG image stream)
+      }
+    }
+  }
+
+  return { dump: parts.join('\n'), pageObjectCount };
+}
+
+async function buildLinkedTwoPageSecretPdf(secret: string): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const page1 = doc.addPage([612, 792]);
+  const page2 = doc.addPage([612, 792]);
+
+  page1.drawText('Page 1 Public Cover with internal links to Page 2', { x: 50, y: 720, size: 12, font });
+  page2.drawText(`Page 2 Confidential Payload: ${secret}`, { x: 50, y: 720, size: 12, font });
+
+  const ctx = doc.context;
+  // 1) Explicit /Dest array referencing page2.ref directly
+  const destLink = ctx.obj({
+    Type: PDFName.of('Annot'),
+    Subtype: PDFName.of('Link'),
+    Rect: [50, 680, 220, 700],
+    Dest: [page2.ref, PDFName.of('XYZ'), 0, 792, 0],
+  });
+  const destLinkRef = ctx.register(destLink);
+
+  // 2) /A /GoTo action referencing page2.ref
+  const gotoLink = ctx.obj({
+    Type: PDFName.of('Annot'),
+    Subtype: PDFName.of('Link'),
+    Rect: [50, 640, 220, 660],
+    A: ctx.obj({
+      S: PDFName.of('GoTo'),
+      D: [page2.ref, PDFName.of('Fit')],
+    }),
+  });
+  const gotoLinkRef = ctx.register(gotoLink);
+
+  // 3) External https:// URI link with a malicious chained /Next /GoTo targeting page2.ref
+  const chainedUriLink = ctx.obj({
+    Type: PDFName.of('Annot'),
+    Subtype: PDFName.of('Link'),
+    Rect: [50, 600, 220, 620],
+    A: ctx.obj({
+      S: PDFName.of('URI'),
+      URI: PDFString.of('https://example.com/public-docs'),
+      Next: ctx.obj({
+        S: PDFName.of('GoTo'),
+        D: [page2.ref, PDFName.of('Fit')],
+      }),
+    }),
+  });
+  const chainedUriLinkRef = ctx.register(chainedUriLink);
+
+  const annots = PDFArray.withContext(ctx);
+  annots.push(destLinkRef);
+  annots.push(gotoLinkRef);
+  annots.push(chainedUriLinkRef);
+  page1.node.set(PDFName.of('Annots'), annots);
+
+  // 4) Page-level /AA additional action pointing to page2.ref
+  page1.node.set(
+    PDFName.of('AA'),
+    ctx.obj({
+      O: ctx.obj({
+        S: PDFName.of('GoTo'),
+        D: [page2.ref, PDFName.of('Fit')],
+      }),
+    })
+  );
+
+  return doc.save({ useObjectStreams: false });
+}
+
+test('buildExportedPdf strips cross-page /Dest, /GoTo, /Next, and /AA links so redacted Page 2 secrets never leak via Page 1', async () => {
+  const secret = 'TOP-SECRET-REDACTION-LEAK-987654321';
+  const sourceBytes = await buildLinkedTwoPageSecretPdf(secret);
+
+  // Sanity-check: secret IS present in the source PDF before export
+  const sourceScan = await extractAllTextAndObjectDumpFromPdf(sourceBytes);
+  assert.ok(sourceScan.dump.includes(secret), 'Test fixture must contain the secret in source PDF');
+
+  const tinyPngBase64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const tinyPngBytes = new Uint8Array(Buffer.from(tinyPngBase64, 'base64'));
+
+  const exported = await buildExportedPdf({
+    pages: [
+      { id: 'p1', sourceId: 'src-1', sourcePageIndex: 0, rotation: 0, widthPt: 612, heightPt: 792 },
+      { id: 'p2', sourceId: 'src-1', sourcePageIndex: 1, rotation: 0, widthPt: 612, heightPt: 792 },
+    ],
+    sourceFiles: { 'src-1': sourceBytes },
+    annotations: [
+      {
+        id: 'red-page2',
+        pageId: 'p2',
+        kind: 'redact',
+        rect: { x: 0.02, y: 0.02, w: 0.96, h: 0.96 },
+        color: '#000000',
+      },
+    ],
+    metadata: { title: '', author: '', subject: '', creator: '', producer: '', keywords: '' },
+    scrubMetadata: true,
+    rasterizeRedactedPage: async () => ({ bytes: tinyPngBytes, isPng: true }),
+  });
+
+  const outScan = await extractAllTextAndObjectDumpFromPdf(exported);
+  assert.equal(
+    outScan.dump.includes(secret),
+    false,
+    'Redacted Page 2 secret leaked into exported PDF indirect objects!'
+  );
+  assert.equal(
+    outScan.pageObjectCount,
+    2,
+    'Exported PDF must contain only the 2 visible pages and no ghost copy of original Page 2'
+  );
+  // Safe external URI link on Page 1 should still be preserved (with its /Next GoTo stripped)
+  assert.ok(
+    outScan.dump.includes('https://example.com/public-docs'),
+    'Safe external https:// URI link on Page 1 should be preserved'
+  );
+});
+
+test('buildExportedPdf split/extract of Page 1 strips cross-page links so excluded Page 2 secrets never leak', async () => {
+  const secret = 'EXCLUDED-SPLIT-PAGE-SECRET-55443322';
+  const sourceBytes = await buildLinkedTwoPageSecretPdf(secret);
+
+  const splitBytes = await buildExportedPdf({
+    pages: [
+      { id: 'p1', sourceId: 'src-1', sourcePageIndex: 0, rotation: 0, widthPt: 612, heightPt: 792 },
+    ],
+    sourceFiles: { 'src-1': sourceBytes },
+    annotations: [],
+    metadata: { title: '', author: '', subject: '', creator: '', producer: '', keywords: '' },
+    scrubMetadata: true,
+  });
+
+  const outScan = await extractAllTextAndObjectDumpFromPdf(splitBytes);
+  assert.equal(
+    outScan.dump.includes(secret),
+    false,
+    'Excluded Page 2 secret leaked into split 1-page PDF!'
+  );
+  assert.equal(
+    outScan.pageObjectCount,
+    1,
+    'Split 1-page PDF must contain strictly 1 page object'
+  );
+});
+
 

@@ -1,9 +1,16 @@
 import {
+  PDFArray,
   PDFCheckBox,
+  PDFDict,
   PDFDocument,
   PDFDropdown,
+  PDFHexString,
+  PDFName,
   PDFOptionList,
   PDFRadioGroup,
+  PDFRef,
+  PDFStream,
+  PDFString,
   PDFTextField,
   StandardFonts,
   clip,
@@ -642,6 +649,338 @@ function dataUrlToUint8Array(dataUrl: string): { bytes: Uint8Array; isPng: boole
   return { bytes, isPng };
 }
 
+/**
+ * Inspects a PDF page's XObject resources (including nested Form XObjects up to depth 2)
+ * to measure total embedded raster image stream bytes. Used by vector-smart compression
+ * so pure-vector text pages stay 100% crisp & selectable instead of being downgraded to JPEG.
+ */
+export function estimatePageRasterImageBytes(srcDoc: PDFDocument, pageIndex: number): number {
+  if (pageIndex < 0 || pageIndex >= srcDoc.getPageCount()) return 0;
+  try {
+    const page = srcDoc.getPage(pageIndex);
+    const context = srcDoc.context;
+    const visited = new Set<unknown>();
+    let totalBytes = 0;
+
+    const inspectResources = (resources: PDFDict | undefined, depth: number) => {
+      if (!resources || depth > 2) return;
+      const xObjects = resources.lookupMaybe(PDFName.of('XObject'), PDFDict);
+      if (!xObjects) return;
+
+      for (const [, rawVal] of xObjects.entries()) {
+        if (visited.has(rawVal)) continue;
+        visited.add(rawVal);
+        const obj = context.lookup(rawVal);
+        if (!(obj instanceof PDFStream)) continue;
+
+        const subtype = obj.dict.lookup(PDFName.of('Subtype'));
+        if (subtype === PDFName.of('Image')) {
+          totalBytes += obj.getContents().byteLength;
+        } else if (subtype === PDFName.of('Form')) {
+          const nestedRes = obj.dict.lookupMaybe(PDFName.of('Resources'), PDFDict);
+          inspectResources(nestedRes, depth + 1);
+        }
+      }
+    };
+
+    const pageRes = page.node.Resources();
+    inspectResources(pageRes, 0);
+    return totalBytes;
+  } catch {
+    return 0;
+  }
+}
+
+interface DocCrossPageRefIndex {
+  allPageRefKeys: Set<string>;
+  structuralForbiddenRefKeys: Set<string>;
+}
+
+const FORBIDDEN_STRUCTURAL_TYPES = new Set([
+  'Catalog',
+  'Pages',
+  'Outlines',
+  'StructTreeRoot',
+  'Thread',
+  'Bead',
+]);
+
+const FORBIDDEN_ACTION_SUBTYPES = new Set([
+  'GoTo',
+  'GoToR',
+  'GoToE',
+  'Thread',
+  'JavaScript',
+  'Launch',
+  'Named',
+  'Hide',
+  'SetOCGState',
+  'Rendition',
+]);
+
+function pdfRefKey(ref: PDFRef): string {
+  return `${ref.objectNumber}:${ref.generationNumber}`;
+}
+
+function getPdfNameText(val: unknown): string | null {
+  if (!(val instanceof PDFName)) return null;
+  return val.decodeText();
+}
+
+function isSafeExternalUriAction(actionDict: PDFDict, context: PDFDocument['context']): boolean {
+  const subtype = getPdfNameText(context.lookup(actionDict.get(PDFName.of('S'))));
+  if (subtype !== 'URI') return false;
+  const rawUri = context.lookup(actionDict.get(PDFName.of('URI')));
+  let uriText = '';
+  if (rawUri instanceof PDFString || rawUri instanceof PDFHexString) {
+    uriText = rawUri.decodeText().trim();
+  }
+  return /^(https?:\/\/|mailto:)/i.test(uriText);
+}
+
+function buildDocCrossPageRefIndex(srcDoc: PDFDocument): DocCrossPageRefIndex {
+  const allPageRefKeys = new Set<string>();
+  const structuralForbiddenRefKeys = new Set<string>();
+
+  for (const p of srcDoc.getPages()) {
+    allPageRefKeys.add(pdfRefKey(p.ref));
+  }
+
+  const rootRef = srcDoc.context.trailerInfo.Root;
+  if (rootRef instanceof PDFRef) {
+    structuralForbiddenRefKeys.add(pdfRefKey(rootRef));
+  }
+
+  for (const [ref, obj] of srcDoc.context.enumerateIndirectObjects()) {
+    const dict = obj instanceof PDFDict ? obj : obj instanceof PDFStream ? obj.dict : null;
+    if (!dict) continue;
+    const typeName = getPdfNameText(srcDoc.context.lookup(dict.get(PDFName.of('Type'))));
+    if (typeName && FORBIDDEN_STRUCTURAL_TYPES.has(typeName)) {
+      structuralForbiddenRefKeys.add(pdfRefKey(ref));
+    }
+  }
+
+  return { allPageRefKeys, structuralForbiddenRefKeys };
+}
+
+/**
+ * Strips all internal cross-page links (/Dest, /A /GoTo, /Next chains), page/annot additional
+ * actions (/AA), article beads (/B), and any indirect PDFRef reachable from `pageIndex` that
+ * targets another page, the /Pages tree, /Catalog, /Outlines, or /StructTreeRoot.
+ *
+ * Prevents `pdf-lib`'s `copyPages()` / `embedPage()` object copier from silently dragging
+ * redacted pages or excluded split pages (and their original text streams) into the output PDF.
+ */
+export function sanitizeSourcePageForIsolatedCopy(
+  srcDoc: PDFDocument,
+  pageIndex: number,
+  precomputedIndex?: DocCrossPageRefIndex
+): void {
+  if (pageIndex < 0 || pageIndex >= srcDoc.getPageCount()) return;
+  const page = srcDoc.getPage(pageIndex);
+  const context = srcDoc.context;
+  const index = precomputedIndex ?? buildDocCrossPageRefIndex(srcDoc);
+  const selfRefKey = pdfRefKey(page.ref);
+
+  const isForbiddenRef = (val: unknown): boolean => {
+    if (!(val instanceof PDFRef)) return false;
+    const k = pdfRefKey(val);
+    if (k === selfRefKey) return false;
+    return index.allPageRefKeys.has(k) || index.structuralForbiddenRefKeys.has(k);
+  };
+
+  const isForbiddenDict = (dict: PDFDict, refOfDict?: PDFRef): boolean => {
+    if (refOfDict && isForbiddenRef(refOfDict)) return true;
+    const typeName = getPdfNameText(context.lookup(dict.get(PDFName.of('Type'))));
+    if (typeName === 'Page' && (!refOfDict || pdfRefKey(refOfDict) !== selfRefKey)) {
+      return true;
+    }
+    if (typeName && FORBIDDEN_STRUCTURAL_TYPES.has(typeName)) {
+      return true;
+    }
+    const actionSubtype = getPdfNameText(context.lookup(dict.get(PDFName.of('S'))));
+    if (actionSubtype && FORBIDDEN_ACTION_SUBTYPES.has(actionSubtype)) {
+      return true;
+    }
+    return false;
+  };
+
+  // Layer A: Remove page-level cross-page structures (/AA, /B article beads, /StructParents)
+  page.node.delete(PDFName.of('AA'));
+  page.node.delete(PDFName.of('B'));
+  page.node.delete(PDFName.of('StructParents'));
+
+  // Sanitize /Annots: strip internal /Dest, /GoTo, /Next chains, /AA, and /P cross-page refs;
+  // drop now-empty internal /Link annotations while preserving safe external https:// / mailto: links.
+  const rawAnnots = page.node.get(PDFName.of('Annots'));
+  const annotsArray = rawAnnots ? context.lookupMaybe(rawAnnots, PDFArray) : undefined;
+  if (annotsArray) {
+    const keptAnnots: ReturnType<PDFArray['get']>[] = [];
+    for (let i = 0; i < annotsArray.size(); i++) {
+      const entry = annotsArray.get(i);
+      if (isForbiddenRef(entry)) continue;
+      const resolved = context.lookup(entry);
+      if (!(resolved instanceof PDFDict)) {
+        keptAnnots.push(entry);
+        continue;
+      }
+
+      resolved.delete(PDFName.of('Dest'));
+      resolved.delete(PDFName.of('AA'));
+      resolved.delete(PDFName.of('P'));
+
+      const rawAction = resolved.get(PDFName.of('A'));
+      if (rawAction) {
+        const actionDict = context.lookupMaybe(rawAction, PDFDict);
+        if (actionDict && isSafeExternalUriAction(actionDict, context)) {
+          // Safe external URI link — strip any chained /Next actions so it cannot chain to /GoTo
+          actionDict.delete(PDFName.of('Next'));
+        } else {
+          resolved.delete(PDFName.of('A'));
+        }
+      }
+
+      const subtype = getPdfNameText(context.lookup(resolved.get(PDFName.of('Subtype'))));
+      if (subtype === 'Link' && !resolved.has(PDFName.of('A')) && !resolved.has(PDFName.of('Dest'))) {
+        continue;
+      }
+      keptAnnots.push(entry);
+    }
+
+    if (keptAnnots.length === 0) {
+      page.node.delete(PDFName.of('Annots'));
+    } else {
+      const cleanAnnots = PDFArray.withContext(context);
+      for (const item of keptAnnots) {
+        cleanAnnots.push(item);
+      }
+      page.node.set(PDFName.of('Annots'), cleanAnnots);
+    }
+  }
+
+  // Layer B: Universal graph firewall — recursively sever any remaining indirect ref reachable
+  // from page.node (excluding its own /Parent pointer) that targets another page or structural root.
+  const visited = new Set<unknown>();
+  visited.add(page.node);
+  visited.add(selfRefKey);
+
+  const scrubDict = (dict: PDFDict, skipParentKey: boolean) => {
+    const keysToDelete: PDFName[] = [];
+    for (const [key, val] of dict.entries()) {
+      const keyName = key.decodeText();
+      if (skipParentKey && keyName === 'Parent') continue;
+      if (
+        keyName === 'Dest' ||
+        keyName === 'AA' ||
+        keyName === 'StructTreeRoot' ||
+        keyName === 'Outlines' ||
+        keyName === 'B'
+      ) {
+        keysToDelete.push(key);
+        continue;
+      }
+      if (isForbiddenRef(val)) {
+        keysToDelete.push(key);
+        continue;
+      }
+
+      const ref = val instanceof PDFRef ? val : undefined;
+      const resolved = context.lookup(val);
+      if (resolved instanceof PDFDict) {
+        if (isForbiddenDict(resolved, ref)) {
+          keysToDelete.push(key);
+          continue;
+        }
+        const visitToken = ref ? pdfRefKey(ref) : resolved;
+        if (!visited.has(visitToken)) {
+          visited.add(visitToken);
+          scrubDict(resolved, false);
+        }
+      } else if (resolved instanceof PDFArray) {
+        const visitToken = ref ? pdfRefKey(ref) : resolved;
+        if (!visited.has(visitToken)) {
+          visited.add(visitToken);
+          scrubArray(resolved);
+        }
+      } else if (resolved instanceof PDFStream) {
+        const visitToken = ref ? pdfRefKey(ref) : resolved;
+        if (!visited.has(visitToken)) {
+          visited.add(visitToken);
+          scrubDict(resolved.dict, false);
+        }
+      }
+    }
+    for (const k of keysToDelete) {
+      dict.delete(k);
+    }
+  };
+
+  const scrubArray = (arr: PDFArray) => {
+    for (let i = arr.size() - 1; i >= 0; i--) {
+      const item = arr.get(i);
+      if (isForbiddenRef(item)) {
+        arr.remove(i);
+        continue;
+      }
+      const ref = item instanceof PDFRef ? item : undefined;
+      const resolved = context.lookup(item);
+      if (resolved instanceof PDFDict) {
+        if (isForbiddenDict(resolved, ref)) {
+          arr.remove(i);
+          continue;
+        }
+        const visitToken = ref ? pdfRefKey(ref) : resolved;
+        if (!visited.has(visitToken)) {
+          visited.add(visitToken);
+          scrubDict(resolved, false);
+        }
+      } else if (resolved instanceof PDFArray) {
+        const visitToken = ref ? pdfRefKey(ref) : resolved;
+        if (!visited.has(visitToken)) {
+          visited.add(visitToken);
+          scrubArray(resolved);
+        }
+      } else if (resolved instanceof PDFStream) {
+        const visitToken = ref ? pdfRefKey(ref) : resolved;
+        if (!visited.has(visitToken)) {
+          visited.add(visitToken);
+          scrubDict(resolved.dict, false);
+        }
+      }
+    }
+  };
+
+  scrubDict(page.node, true);
+}
+
+export const RASTER_COMPRESSION_THRESHOLD_BYTES = 20_480; // 20 KB
+
+/**
+ * Pure decision rule for whether a page should be rasterized during PDF export.
+ * - Redacted pages and rotated-annotated pages ALWAYS rasterize (security / geometry guarantee).
+ * - Original preset NEVER rasterizes non-redacted pages.
+ * - Balanced & Compact presets ONLY rasterize pages containing significant raster image data
+ *   (scans, photos, screenshots, or heavy pasted images), keeping pure-vector text pages crisp!
+ */
+export function shouldRasterizePageForCompression(params: {
+  preset: CompressionPreset;
+  hasRedactions: boolean;
+  needsRotatedFlatten: boolean;
+  rasterImageBytes: number;
+  hasHeavyImageAnnotations: boolean;
+}): boolean {
+  if (params.hasRedactions || params.needsRotatedFlatten) {
+    return true;
+  }
+  if (params.preset === 'original') {
+    return false;
+  }
+  return (
+    params.rasterImageBytes >= RASTER_COMPRESSION_THRESHOLD_BYTES ||
+    params.hasHeavyImageAnnotations
+  );
+}
+
 export interface ExportPdfOptions {
   pages: PdfPageItem[];
   sourceFiles: Record<string, Uint8Array>;
@@ -649,6 +988,8 @@ export interface ExportPdfOptions {
   metadata: PdfMetadataInfo;
   scrubMetadata: boolean;
   compressionPreset?: CompressionPreset;
+  /** Optional AES-256 user password to encrypt the exported PDF locally via QPDF WASM */
+  encryptPassword?: string;
   formValues?: Record<string, string | boolean>;
   /**
    * Optional callback that rasterizes pages for True Burn-In Redaction,
@@ -675,6 +1016,7 @@ export interface ExportPdfOptions {
 export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8Array> {
   const outDoc = await PDFDocument.create();
   const loadedSources = new Map<string, PDFDocument>();
+  const sourceRefIndexes = new Map<string, DocCrossPageRefIndex>();
   const flattenedSourceBytes = new Map<string, Uint8Array>();
   const preset: CompressionPreset = options.compressionPreset ?? 'original';
 
@@ -742,7 +1084,27 @@ export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8
       pageItem.rotation !== 0 && (pageAnnotations.length > 0 || Boolean(activeCanvasBox));
     const isCompressedMode = preset === 'balanced' || preset === 'compact';
 
-    if ((hasRedactions || needsRotatedFlatten || isCompressedMode) && options.rasterizeRedactedPage) {
+    let rasterImageBytes = 0;
+    if (isCompressedMode && !hasRedactions && !needsRotatedFlatten && pageItem.sourcePageIndex !== -1) {
+      const srcDocForProbe = await getFilledSourceDoc(pageItem.sourceId);
+      if (srcDocForProbe) {
+        rasterImageBytes = estimatePageRasterImageBytes(srcDocForProbe, pageItem.sourcePageIndex);
+      }
+    }
+    const hasHeavyImageAnnotations = pageAnnotations.some(
+      (a) =>
+        (a.kind === 'image' || a.kind === 'move-region') &&
+        Boolean(a.imageDataUrl && a.imageDataUrl.length > 28_000)
+    );
+    const shouldRasterize = shouldRasterizePageForCompression({
+      preset,
+      hasRedactions,
+      needsRotatedFlatten,
+      rasterImageBytes,
+      hasHeavyImageAnnotations,
+    });
+
+    if (shouldRasterize && options.rasterizeRedactedPage) {
       const renderOpts =
         preset === 'compact'
           ? { format: 'jpeg' as const, scale: 1.15, quality: 0.54 }
@@ -875,6 +1237,12 @@ export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8
             color: rgb(bg.r, bg.g, bg.b),
           });
         }
+        let refIndex = sourceRefIndexes.get(pageItem.sourceId);
+        if (!refIndex) {
+          refIndex = buildDocCrossPageRefIndex(srcDoc);
+          sourceRefIndexes.set(pageItem.sourceId, refIndex);
+        }
+        sanitizeSourcePageForIsolatedCopy(srcDoc, pageItem.sourcePageIndex, refIndex);
         const embeddedPage = await outDoc.embedPage(srcPage);
         targetPage.pushOperators(
           pushGraphicsState(),
@@ -900,6 +1268,12 @@ export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8
         });
         targetPage.pushOperators(popGraphicsState());
       } else {
+        let refIndex = sourceRefIndexes.get(pageItem.sourceId);
+        if (!refIndex) {
+          refIndex = buildDocCrossPageRefIndex(srcDoc);
+          sourceRefIndexes.set(pageItem.sourceId, refIndex);
+        }
+        sanitizeSourcePageForIsolatedCopy(srcDoc, pageItem.sourcePageIndex, refIndex);
         const [copied] = await outDoc.copyPages(srcDoc, [pageItem.sourcePageIndex]);
         targetPage = outDoc.addPage(copied);
       }
@@ -1222,16 +1596,35 @@ export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8
     }
   }
 
-  const rawPdfBytes = await outDoc.save({ useObjectStreams: true });
+  let finalPdfBytes = await outDoc.save({ useObjectStreams: true });
   try {
     const { optimizePdfLosslessWithQpdfWasm } = await import('../wasm/qpdfEngine');
-    const opt = await optimizePdfLosslessWithQpdfWasm(rawPdfBytes);
-    if (opt.optimized && opt.bytes !== rawPdfBytes) {
-      rawPdfBytes.fill(0);
-      return opt.bytes;
+    const opt = await optimizePdfLosslessWithQpdfWasm(finalPdfBytes);
+    if (opt.optimized && opt.bytes !== finalPdfBytes) {
+      finalPdfBytes.fill(0);
+      finalPdfBytes = opt.bytes;
     }
   } catch {
     // Keep pdf-lib output if QPDF WASM is unavailable
   }
-  return rawPdfBytes;
+
+  const pwd = options.encryptPassword?.trim();
+  if (pwd) {
+    const { encryptPdfWithQpdfWasm } = await import('../wasm/qpdfEngine');
+    const encrypted = await encryptPdfWithQpdfWasm({
+      bytes: finalPdfBytes,
+      userPassword: pwd,
+      ownerPassword: pwd,
+    });
+    if (!encrypted || encrypted.byteLength < 64) {
+      finalPdfBytes.fill(0);
+      throw new Error(
+        'Could not encrypt PDF with AES-256 locally. Export aborted so your file is never saved unencrypted.'
+      );
+    }
+    finalPdfBytes.fill(0);
+    return encrypted;
+  }
+
+  return finalPdfBytes;
 }

@@ -44,7 +44,22 @@ export default defineConfig(() => {
           if (!fs.existsSync(indexHtmlPath)) return;
 
           const templateHtml = fs.readFileSync(indexHtmlPath, 'utf-8');
-          const siteOrigin = process.env.SITE_URL || process.env.VITE_SITE_URL || '';
+          const vercelProdUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL
+            ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL.replace(/^https?:\/\//i, '')}`
+            : '';
+          const siteOrigin = (
+            process.env.SITE_URL ||
+            process.env.VITE_SITE_URL ||
+            process.env.CF_PAGES_URL ||
+            vercelProdUrl ||
+            process.env.URL ||
+            ''
+          ).trim();
+          if (!siteOrigin) {
+            console.warn(
+              '[FolioPDF] SITE_URL is not set — sitemap.xml, canonical tags, and og:image URLs will be relative. Set SITE_URL=https://your-domain.com in your hosting build environment before launch.'
+            );
+          }
 
           for (const route of ALL_INDEXABLE_ROUTES) {
             const renderedHtml = renderPrerenderedRouteHtml({
@@ -109,8 +124,6 @@ export default defineConfig(() => {
             const files = [
               'ort-wasm-simd-threaded.mjs',
               'ort-wasm-simd-threaded.wasm',
-              'ort-wasm-simd-threaded.jsep.mjs',
-              'ort-wasm-simd-threaded.jsep.wasm',
             ];
             for (const f of files) {
               const src = path.join(ortDist, f);
