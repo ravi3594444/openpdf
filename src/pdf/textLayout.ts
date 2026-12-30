@@ -11,6 +11,71 @@ export interface RawPdfTextFragment {
   isBoldHint?: boolean;
   isItalicHint?: boolean;
   isMonospaceHint?: boolean;
+  /** True when the glyph advance direction is predominantly vertical (e.g. text on 90°/270° rotated pages) */
+  isVertical?: boolean;
+}
+
+/**
+ * Computes the exact axis-aligned normalized viewport bounding box [0..1] of a PDF.js
+ * text item transform `tx = Util.transform(viewport.transform, rawItem.transform)` at ANY
+ * page or text rotation (0°, 90°, 180°, 270°, or arbitrary angles).
+ */
+export function computeViewportTextRectFromTransform(params: {
+  tx: readonly number[];
+  itemWidthPx: number;
+  fontHeightPx: number;
+  ascentRatio: number;
+  viewportWidth: number;
+  viewportHeight: number;
+}): { rect: NormalizedRect; isVertical: boolean } {
+  const { tx, itemWidthPx, fontHeightPx, ascentRatio, viewportWidth, viewportHeight } = params;
+  const safeVpW = Math.max(1, viewportWidth);
+  const safeVpH = Math.max(1, viewportHeight);
+  const safeWidth = Math.max(4, itemWidthPx);
+  const safeHeight = Math.max(4, fontHeightPx);
+  const clampedAscent = Math.max(0.65, Math.min(0.95, ascentRatio));
+  const descentRatio = Math.max(0.22, 1.15 - clampedAscent);
+
+  const advLen = Math.hypot(tx[0], tx[1]);
+  const ux = advLen > 1e-6 ? tx[0] / advLen : 1;
+  const uy = advLen > 1e-6 ? tx[1] / advLen : 0;
+  const dxAdv = ux * safeWidth;
+  const dyAdv = uy * safeWidth;
+
+  const ascLen = Math.hypot(tx[2], tx[3]);
+  // In PDF.js viewport space, (tx[2], tx[3]) points from the baseline toward the ascender top.
+  const ax = ascLen > 1e-6 ? (tx[2] / ascLen) * safeHeight : uy * safeHeight;
+  const ay = ascLen > 1e-6 ? (tx[3] / ascLen) * safeHeight : -ux * safeHeight;
+
+  const ascX = ax * clampedAscent;
+  const ascY = ay * clampedAscent;
+  const descX = -ax * descentRatio;
+  const descY = -ay * descentRatio;
+
+  const ox = tx[4];
+  const oy = tx[5];
+  const xs = [ox + ascX, ox + descX, ox + dxAdv + ascX, ox + dxAdv + descX];
+  const ys = [oy + ascY, oy + descY, oy + dyAdv + ascY, oy + dyAdv + descY];
+
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+
+  const x = Math.max(0, Math.min(0.99, minX / safeVpW));
+  const y = Math.max(0, Math.min(0.99, minY / safeVpH));
+  const x1 = Math.max(x + 0.008, Math.min(1, maxX / safeVpW));
+  const y1 = Math.max(y + 0.01, Math.min(1, maxY / safeVpH));
+
+  return {
+    rect: {
+      x,
+      y,
+      w: Math.max(0.008, Math.min(1 - x, x1 - x)),
+      h: Math.max(0.01, Math.min(1 - y, y1 - y)),
+    },
+    isVertical: Math.abs(uy) > Math.abs(ux) * 1.2,
+  };
 }
 
 export interface SnapGuide {
@@ -287,6 +352,7 @@ export function groupTextFragmentsIntoBlocks(
     isBoldHint?: boolean;
     isItalicHint?: boolean;
     isMonospaceHint?: boolean;
+    isVertical?: boolean;
     lastRight: number;
     baselineCenterY: number;
   }> = [];
@@ -295,7 +361,7 @@ export function groupTextFragmentsIntoBlocks(
     const fragCenterY = frag.rect.y + frag.rect.h * 0.5;
     const prev = groups[groups.length - 1];
 
-    if (prev) {
+    if (prev && !prev.isVertical && !frag.isVertical) {
       const sameLine =
         Math.abs(fragCenterY - prev.baselineCenterY) <= Math.max(frag.rect.h, prev.rect.h) * 0.52;
       const similarSize = Math.abs(frag.fontSizePt - prev.fontSizePt) <= Math.max(1.2, prev.fontSizePt * 0.14);
@@ -352,6 +418,7 @@ export function groupTextFragmentsIntoBlocks(
       isBoldHint: frag.isBoldHint,
       isItalicHint: frag.isItalicHint,
       isMonospaceHint: frag.isMonospaceHint,
+      isVertical: frag.isVertical,
       lastRight: frag.rect.x + frag.rect.w,
       baselineCenterY: fragCenterY,
     });

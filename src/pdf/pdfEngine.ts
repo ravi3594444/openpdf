@@ -6,6 +6,7 @@ import {
   PDFDropdown,
   PDFHexString,
   PDFName,
+  PDFNumber,
   PDFOptionList,
   PDFRadioGroup,
   PDFRef,
@@ -20,12 +21,14 @@ import {
   pushGraphicsState,
   rectangle,
   rgb,
+  type PDFPage,
 } from 'pdf-lib';
 import type {
   AcroFormFieldItem,
   AcroFormOptionWidget,
   CompressionPreset,
   NormalizedRect,
+  PageRotation,
   PdfAnnotation,
   PdfMetadataInfo,
   PdfPageItem,
@@ -35,6 +38,10 @@ import {
   normalizedRectToPdfPoints,
   parseHexColor,
 } from './coordinates';
+import {
+  copyPdfOutlinesWithPageMap,
+  scrubReplacedTextFromPdfPage,
+} from './contentStreamScrubber';
 import { needsUnicodePdfFallback, sanitizeForPdfWinAnsi } from './documentFormats';
 import {
   computeContainedImageRect,
@@ -47,6 +54,7 @@ import {
   getEffectivePageDimensions,
   getEffectiveSourceClip,
   isIdentityCanvasBox,
+  mapSourceRectToCanvasBox,
 } from './pageCanvas';
 import { wrapAnnotationTextLines } from './textLayout';
 
@@ -401,17 +409,114 @@ function humanizeFieldName(raw: string): string {
     .trim();
 }
 
+function normalizePdfPageRotation(rawAngle: number): PageRotation {
+  const norm = ((Math.round(rawAngle / 90) * 90) % 360 + 360) % 360;
+  if (norm === 90 || norm === 180 || norm === 270) return norm;
+  return 0;
+}
+
+function rotateNormalizedRectClockwiseSteps(rect: NormalizedRect, steps90Cw: number): NormalizedRect {
+  const steps = ((steps90Cw % 4) + 4) % 4;
+  let r = { ...rect };
+  for (let i = 0; i < steps; i++) {
+    r = {
+      x: Math.max(0, Math.min(1, 1 - (r.y + r.h))),
+      y: Math.max(0, Math.min(1, r.x)),
+      w: Math.max(0.01, Math.min(1, r.h)),
+      h: Math.max(0.01, Math.min(1, r.w)),
+    };
+  }
+  return r;
+}
+
+function pdfWidgetRectToDisplayedNormalized(
+  r: { x: number; y: number; width: number; height: number },
+  rawWidthPt: number,
+  rawHeightPt: number,
+  nativeRotation: PageRotation
+): NormalizedRect {
+  const safeW = Math.max(1, rawWidthPt);
+  const safeH = Math.max(1, rawHeightPt);
+  const base: NormalizedRect = {
+    x: Math.max(0, Math.min(1, r.x / safeW)),
+    y: Math.max(0, Math.min(1, 1 - (r.y + r.height) / safeH)),
+    w: Math.max(0.01, Math.min(1, r.width / safeW)),
+    h: Math.max(0.01, Math.min(1, r.height / safeH)),
+  };
+  return rotateNormalizedRectClockwiseSteps(base, nativeRotation / 90);
+}
+
+function extractLargestPageImageXObjectPx(
+  doc: PDFDocument,
+  page: PDFPage,
+  nativeRotation: PageRotation
+): { width: number; height: number } | undefined {
+  try {
+    const resources = page.node.lookupMaybe(PDFName.of('Resources'), PDFDict);
+    const xObjects = resources?.lookupMaybe(PDFName.of('XObject'), PDFDict);
+    if (!xObjects) return undefined;
+    let bestArea = 0;
+    let bestW = 0;
+    let bestH = 0;
+    for (const key of xObjects.keys()) {
+      const obj = doc.context.lookup(xObjects.get(key));
+      if (!(obj instanceof PDFStream)) continue;
+      const subtype = obj.dict.lookupMaybe(PDFName.of('Subtype'), PDFName);
+      if (subtype?.decodeText() !== 'Image') continue;
+      const wObj = obj.dict.lookupMaybe(PDFName.of('Width'), PDFNumber);
+      const hObj = obj.dict.lookupMaybe(PDFName.of('Height'), PDFNumber);
+      const w = wObj?.asNumber() ?? 0;
+      const h = hObj?.asNumber() ?? 0;
+      if (w >= 48 && h >= 48 && w * h > bestArea) {
+        bestArea = w * h;
+        bestW = Math.round(w);
+        bestH = Math.round(h);
+      }
+    }
+    if (bestW <= 0 || bestH <= 0) return undefined;
+    const isSwapped = nativeRotation === 90 || nativeRotation === 270;
+    return isSwapped ? { width: bestH, height: bestW } : { width: bestW, height: bestH };
+  } catch {
+    return undefined;
+  }
+}
+
+export interface UnicodeFormFieldOverlay {
+  sourcePageIndex: number;
+  rect: NormalizedRect;
+  text: string;
+  fontSize: number;
+  fieldName: string;
+}
+
 export async function inspectPdfSource(bytes: Uint8Array): Promise<{
   pageCount: number;
-  pageDimensions: Array<{ widthPt: number; heightPt: number }>;
+  pageDimensions: Array<{
+    widthPt: number;
+    heightPt: number;
+    nativeRotation: PageRotation;
+    nativeImagePx?: { width: number; height: number };
+  }>;
   metadata: PdfMetadataInfo;
   formFields: AcroFormFieldItem[];
 }> {
   const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
   const pages = doc.getPages();
-  const pageDimensions = pages.map((page) => {
+  const rawSizes = pages.map((page) => {
     const { width, height } = page.getSize();
-    return { widthPt: Math.round(width), heightPt: Math.round(height) };
+    const nativeRotation = normalizePdfPageRotation(page.getRotation().angle);
+    return { rawWidth: width, rawHeight: height, nativeRotation };
+  });
+  const pageDimensions = pages.map((page, idx) => {
+    const { rawWidth, rawHeight, nativeRotation } = rawSizes[idx];
+    const isSwapped = nativeRotation === 90 || nativeRotation === 270;
+    const nativeImagePx = extractLargestPageImageXObjectPx(doc, page, nativeRotation);
+    return {
+      widthPt: Math.round(isSwapped ? rawHeight : rawWidth),
+      heightPt: Math.round(isSwapped ? rawWidth : rawHeight),
+      nativeRotation,
+      ...(nativeImagePx ? { nativeImagePx } : {}),
+    };
   });
 
   const formFields: AcroFormFieldItem[] = [];
@@ -433,14 +538,14 @@ export async function inspectPdfSource(bytes: Uint8Array): Promise<{
           if (pageIndex === undefined && pages.length === 1) pageIndex = 0;
           if (pageIndex !== undefined) {
             const r = widget.getRectangle();
-            const dim = pageDimensions[pageIndex];
-            if (dim && dim.widthPt > 0 && dim.heightPt > 0) {
-              rect = {
-                x: Math.max(0, Math.min(1, r.x / dim.widthPt)),
-                y: Math.max(0, Math.min(1, 1 - (r.y + r.height) / dim.heightPt)),
-                w: Math.max(0.01, Math.min(1, r.width / dim.widthPt)),
-                h: Math.max(0.01, Math.min(1, r.height / dim.heightPt)),
-              };
+            const raw = rawSizes[pageIndex];
+            if (raw && raw.rawWidth > 0 && raw.rawHeight > 0) {
+              rect = pdfWidgetRectToDisplayedNormalized(
+                r,
+                raw.rawWidth,
+                raw.rawHeight,
+                raw.nativeRotation
+              );
             }
           }
         }
@@ -494,18 +599,18 @@ export async function inspectPdfSource(bytes: Uint8Array): Promise<{
             if (wPageIdx === undefined && pages.length === 1) wPageIdx = 0;
             if (wPageIdx === undefined) return;
             const r = widget.getRectangle();
-            const dim = pageDimensions[wPageIdx];
-            if (!dim || dim.widthPt <= 0 || dim.heightPt <= 0) return;
+            const raw = rawSizes[wPageIdx];
+            if (!raw || raw.rawWidth <= 0 || raw.rawHeight <= 0) return;
             const onValue = opts[wIdx] || widget.getOnValue()?.decodeText?.() || `Option ${wIdx + 1}`;
             optionWidgets.push({
               value: onValue,
               pageIndex: wPageIdx,
-              rect: {
-                x: Math.max(0, Math.min(1, r.x / dim.widthPt)),
-                y: Math.max(0, Math.min(1, 1 - (r.y + r.height) / dim.heightPt)),
-                w: Math.max(0.01, Math.min(1, r.width / dim.widthPt)),
-                h: Math.max(0.01, Math.min(1, r.height / dim.heightPt)),
-              },
+              rect: pdfWidgetRectToDisplayedNormalized(
+                r,
+                raw.rawWidth,
+                raw.rawHeight,
+                raw.nativeRotation
+              ),
             });
           });
         } catch {
@@ -545,14 +650,60 @@ export async function inspectPdfSource(bytes: Uint8Array): Promise<{
 function applyFormValuesToPdfForm(
   srcDoc: PDFDocument,
   formValues: Record<string, string | boolean>
-): boolean {
+): { touched: boolean; unicodeOverlays: UnicodeFormFieldOverlay[] } {
   const form = srcDoc.getForm();
+  const pages = srcDoc.getPages();
   let touched = false;
+  const unicodeOverlays: UnicodeFormFieldOverlay[] = [];
+
+  const recordUnicodeWidgetOverlays = (
+    field: PDFTextField | PDFDropdown | PDFOptionList,
+    fieldName: string,
+    val: string
+  ) => {
+    try {
+      const widgets = field.acroField.getWidgets();
+      for (const widget of widgets) {
+        let pIdx: number | undefined;
+        const pRef = widget.P();
+        if (pRef) {
+          const idx = pages.findIndex((p) => p.ref === pRef);
+          if (idx >= 0) pIdx = idx;
+        }
+        if (pIdx === undefined && pages.length === 1) pIdx = 0;
+        if (pIdx === undefined) continue;
+        const page = pages[pIdx];
+        const { width: rawW, height: rawH } = page.getSize();
+        const nativeRot = normalizePdfPageRotation(page.getRotation().angle);
+        const r = widget.getRectangle();
+        if (rawW <= 0 || rawH <= 0 || r.width <= 0 || r.height <= 0) continue;
+        const rect = pdfWidgetRectToDisplayedNormalized(r, rawW, rawH, nativeRot);
+        const fieldHeightPt = nativeRot === 90 || nativeRot === 270 ? r.width : r.height;
+        const fontSize = Math.max(8, Math.min(15, Math.round(fieldHeightPt * 0.56 * 10) / 10));
+        unicodeOverlays.push({
+          sourcePageIndex: pIdx,
+          rect,
+          text: val,
+          fontSize,
+          fieldName,
+        });
+      }
+    } catch {
+      // Widget bounds unavailable
+    }
+  };
+
   for (const [name, val] of Object.entries(formValues)) {
     try {
       const field = form.getField(name);
       if (field instanceof PDFTextField && typeof val === 'string') {
-        field.setText(sanitizeForPdfWinAnsi(val));
+        if (val.length > 0 && needsUnicodePdfFallback(val)) {
+          // Clear WinAnsi text so StandardFonts never flattens "?" glyphs; draw crisp Unicode overlay instead
+          field.setText('');
+          recordUnicodeWidgetOverlays(field, name, val);
+        } else {
+          field.setText(sanitizeForPdfWinAnsi(val));
+        }
         touched = true;
       } else if (field instanceof PDFCheckBox && typeof val === 'boolean') {
         if (val) field.check();
@@ -562,7 +713,10 @@ function applyFormValuesToPdfForm(
         (field instanceof PDFDropdown || field instanceof PDFOptionList) &&
         typeof val === 'string'
       ) {
-        if (val) {
+        if (val && needsUnicodePdfFallback(val)) {
+          field.clear();
+          recordUnicodeWidgetOverlays(field, name, val);
+        } else if (val) {
           if (!field.getOptions().includes(val) && field instanceof PDFDropdown) {
             field.addOptions([val]);
           }
@@ -584,7 +738,53 @@ function applyFormValuesToPdfForm(
       // Field not in this source PDF or invalid option
     }
   }
-  return touched;
+  return { touched, unicodeOverlays };
+}
+
+export function buildUnicodeFormAnnotationsForPage(
+  pageItem: PdfPageItem,
+  overlays: UnicodeFormFieldOverlay[]
+): PdfAnnotation[] {
+  if (!overlays || overlays.length === 0) return [];
+  const canvasBox = isIdentityCanvasBox(pageItem.canvasBox) ? undefined : pageItem.canvasBox;
+  const result: PdfAnnotation[] = [];
+  for (let i = 0; i < overlays.length; i++) {
+    const ov = overlays[i];
+    if (ov.sourcePageIndex !== pageItem.sourcePageIndex) continue;
+    let rect = rotateNormalizedRectClockwiseSteps(ov.rect, pageItem.rotation / 90);
+    if (canvasBox) {
+      const mapped = mapSourceRectToCanvasBox(rect, canvasBox, 0.15);
+      if (!mapped) continue;
+      rect = mapped;
+    }
+    result.push({
+      id: `__unicode-form-${pageItem.id}-${i}`,
+      pageId: pageItem.id,
+      kind: 'text',
+      rect,
+      text: ov.text,
+      fontSize: ov.fontSize,
+      fontFamily: 'sans',
+      fontWeight: 'normal',
+      color: '#111827',
+      opacity: 1,
+    });
+  }
+  return result;
+}
+
+export async function extractUnicodeFormOverlays(
+  srcBytes: Uint8Array,
+  formValues: Record<string, string | boolean>
+): Promise<UnicodeFormFieldOverlay[]> {
+  if (!formValues || Object.keys(formValues).length === 0) return [];
+  try {
+    const srcDoc = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
+    const { unicodeOverlays } = applyFormValuesToPdfForm(srcDoc, formValues);
+    return unicodeOverlays;
+  } catch {
+    return [];
+  }
 }
 
 export async function flattenFormValuesIntoPdfBytes(
@@ -594,7 +794,7 @@ export async function flattenFormValuesIntoPdfBytes(
   if (!formValues || Object.keys(formValues).length === 0) return srcBytes;
   const srcDoc = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
   try {
-    const touched = applyFormValuesToPdfForm(srcDoc, formValues);
+    const { touched } = applyFormValuesToPdfForm(srcDoc, formValues);
     if (!touched) return srcBytes;
     const form = srcDoc.getForm();
     form.updateFieldAppearances();
@@ -1018,7 +1218,9 @@ export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8
   const loadedSources = new Map<string, PDFDocument>();
   const sourceRefIndexes = new Map<string, DocCrossPageRefIndex>();
   const flattenedSourceBytes = new Map<string, Uint8Array>();
+  const sourceUnicodeOverlays = new Map<string, UnicodeFormFieldOverlay[]>();
   const preset: CompressionPreset = options.compressionPreset ?? 'original';
+  const anyRedactionsInDoc = options.annotations.some((a) => a.kind === 'redact');
 
   const getFilledSourceDoc = async (sourceId: string): Promise<PDFDocument | null> => {
     const existing = loadedSources.get(sourceId);
@@ -1028,7 +1230,10 @@ export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8
     const srcDoc = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
     if (options.formValues && Object.keys(options.formValues).length > 0) {
       try {
-        const touched = applyFormValuesToPdfForm(srcDoc, options.formValues);
+        const { touched, unicodeOverlays } = applyFormValuesToPdfForm(srcDoc, options.formValues);
+        if (unicodeOverlays.length > 0) {
+          sourceUnicodeOverlays.set(sourceId, unicodeOverlays);
+        }
         if (touched) {
           const form = srcDoc.getForm();
           form.updateFieldAppearances();
@@ -1076,33 +1281,161 @@ export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8
     return fontSans;
   };
 
+  // Pre-load sources and decide per-page vector vs raster mode so plain full-document exports
+  // can preserve internal links & bookmarks (/Outlines) while redacted/split exports stay strictly isolated.
+  interface PreparedPagePlan {
+    pageItem: PdfPageItem;
+    pageAnnotations: PdfAnnotation[];
+    unicodeFormAnns: PdfAnnotation[];
+    activeCanvasBox?: PdfPageItem['canvasBox'];
+    nativeRot: PageRotation;
+    shouldRasterize: boolean;
+    replacedOriginals: string[];
+    srcDoc: PDFDocument | null;
+  }
+
+  const pagePlans: PreparedPagePlan[] = [];
   for (const pageItem of options.pages) {
     const pageAnnotations = options.annotations.filter((a) => a.pageId === pageItem.id);
     const hasRedactions = pageAnnotations.some((a) => a.kind === 'redact');
     const activeCanvasBox = isIdentityCanvasBox(pageItem.canvasBox) ? undefined : pageItem.canvasBox;
-    const needsRotatedFlatten =
-      pageItem.rotation !== 0 && (pageAnnotations.length > 0 || Boolean(activeCanvasBox));
     const isCompressedMode = preset === 'balanced' || preset === 'compact';
 
+    const srcDoc =
+      pageItem.sourcePageIndex !== -1 ? await getFilledSourceDoc(pageItem.sourceId) : null;
+    const srcPage =
+      srcDoc && pageItem.sourcePageIndex >= 0 && pageItem.sourcePageIndex < srcDoc.getPageCount()
+        ? srcDoc.getPage(pageItem.sourcePageIndex)
+        : null;
+    const nativeRot: PageRotation = srcPage
+      ? normalizePdfPageRotation(srcPage.getRotation().angle)
+      : (pageItem.nativeRotation ?? 0);
+    const unicodeFormAnns = buildUnicodeFormAnnotationsForPage(
+      pageItem,
+      sourceUnicodeOverlays.get(pageItem.sourceId) ?? []
+    );
+
+    const effectivePageAnnotations =
+      unicodeFormAnns.length > 0 ? [...unicodeFormAnns, ...pageAnnotations] : pageAnnotations;
+    const totalRot = ((nativeRot + pageItem.rotation) % 360 + 360) % 360;
+    const needsRotatedFlatten =
+      totalRot !== 0 && (effectivePageAnnotations.length > 0 || Boolean(activeCanvasBox));
+
     let rasterImageBytes = 0;
-    if (isCompressedMode && !hasRedactions && !needsRotatedFlatten && pageItem.sourcePageIndex !== -1) {
-      const srcDocForProbe = await getFilledSourceDoc(pageItem.sourceId);
-      if (srcDocForProbe) {
-        rasterImageBytes = estimatePageRasterImageBytes(srcDocForProbe, pageItem.sourcePageIndex);
-      }
+    if (isCompressedMode && !hasRedactions && !needsRotatedFlatten && srcDoc) {
+      rasterImageBytes = estimatePageRasterImageBytes(srcDoc, pageItem.sourcePageIndex);
     }
     const hasHeavyImageAnnotations = pageAnnotations.some(
       (a) =>
         (a.kind === 'image' || a.kind === 'move-region') &&
         Boolean(a.imageDataUrl && a.imageDataUrl.length > 28_000)
     );
-    const shouldRasterize = shouldRasterizePageForCompression({
+    const replacedOriginals = pageAnnotations
+      .filter(
+        (a) =>
+          a.kind === 'edit-text' &&
+          typeof a.originalText === 'string' &&
+          a.originalText.trim().length > 0 &&
+          a.originalText.trim() !== (a.text ?? '').trim()
+      )
+      .map((a) => a.originalText!.trim());
+
+    let shouldRasterize = shouldRasterizePageForCompression({
       preset,
       hasRedactions,
       needsRotatedFlatten,
       rasterImageBytes,
       hasHeavyImageAnnotations,
     });
+
+    // Hybrid text removal for Edit Text / Replace All:
+    // Probe whether replaced text operators can be cleanly stripped from the vector content stream.
+    // If any original text cannot be cleanly matched (e.g. CID subset font CMap), fail closed
+    // to 2x PNG rasterization so old text is NEVER recoverable from the exported PDF!
+    if (!shouldRasterize && replacedOriginals.length > 0 && srcPage && srcDoc) {
+      const probeRes = scrubReplacedTextFromPdfPage(srcPage, srcDoc, replacedOriginals, {
+        dryRun: true,
+      });
+      if (!probeRes.allMatched && options.rasterizeRedactedPage) {
+        shouldRasterize = true;
+      }
+    }
+
+    pagePlans.push({
+      pageItem,
+      pageAnnotations,
+      unicodeFormAnns,
+      activeCanvasBox,
+      nativeRot,
+      shouldRasterize,
+      replacedOriginals,
+      srcDoc,
+    });
+  }
+
+  // Identify sources eligible for plain full-document batched copying (preserves internal /Dest, /GoTo, and /Outlines)
+  const plainBatchedPagesByPlanIdx = new Map<number, PDFPage>();
+  const plainOutlineSources: Array<{ srcDoc: PDFDocument; pageRefMap: Map<string, PDFRef> }> = [];
+
+  if (!anyRedactionsInDoc) {
+    const planIndicesBySource = new Map<string, number[]>();
+    pagePlans.forEach((plan, idx) => {
+      if (plan.pageItem.sourcePageIndex === -1 || !plan.srcDoc) return;
+      const list = planIndicesBySource.get(plan.pageItem.sourceId);
+      if (list) list.push(idx);
+      else planIndicesBySource.set(plan.pageItem.sourceId, [idx]);
+    });
+
+    for (const [, planIdxs] of planIndicesBySource) {
+      const firstPlan = pagePlans[planIdxs[0]];
+      const srcDoc = firstPlan.srcDoc;
+      if (!srcDoc) continue;
+      const srcCount = srcDoc.getPageCount();
+      const includedSrcIndices = new Set<number>();
+      let allVectorPlain = true;
+
+      for (const pIdx of planIdxs) {
+        const p = pagePlans[pIdx];
+        if (p.shouldRasterize || p.activeCanvasBox) {
+          allVectorPlain = false;
+          break;
+        }
+        includedSrcIndices.add(p.pageItem.sourcePageIndex);
+      }
+
+      // Require every source page to be present (no excluded/split pages) so internal links/outlines never leak excluded pages
+      if (allVectorPlain && includedSrcIndices.size === srcCount) {
+        const orderedSrcIndices = planIdxs.map((pIdx) => pagePlans[pIdx].pageItem.sourcePageIndex);
+        const copiedBatch = await outDoc.copyPages(srcDoc, orderedSrcIndices);
+        const pageRefMap = new Map<string, PDFRef>();
+        for (let i = 0; i < planIdxs.length; i++) {
+          const planIdx = planIdxs[i];
+          const srcPageIdx = orderedSrcIndices[i];
+          const copiedPage = copiedBatch[i];
+          plainBatchedPagesByPlanIdx.set(planIdx, copiedPage);
+          const origRef = srcDoc.getPage(srcPageIdx).ref;
+          if (!pageRefMap.has(origRef.toString())) {
+            pageRefMap.set(origRef.toString(), copiedPage.ref);
+          }
+        }
+        plainOutlineSources.push({ srcDoc, pageRefMap });
+      }
+    }
+  }
+
+  for (let planIdx = 0; planIdx < pagePlans.length; planIdx++) {
+    const {
+      pageItem,
+      pageAnnotations,
+      unicodeFormAnns,
+      activeCanvasBox,
+      nativeRot,
+      shouldRasterize,
+      replacedOriginals,
+      srcDoc,
+    } = pagePlans[planIdx];
+    const effectiveAnnotations =
+      unicodeFormAnns.length > 0 ? [...unicodeFormAnns, ...pageAnnotations] : pageAnnotations;
 
     if (shouldRasterize && options.rasterizeRedactedPage) {
       const renderOpts =
@@ -1131,20 +1464,35 @@ export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8
 
       const encoded = await options.rasterizeRedactedPage(
         pageItem,
-        pageAnnotations,
+        effectiveAnnotations,
         renderOpts,
         overrideBytes
       );
       const embeddedImg = encoded.isPng
         ? await outDoc.embedPng(encoded.bytes)
         : await outDoc.embedJpg(encoded.bytes);
-      const effDims = getEffectivePageDimensions(pageItem);
+      let effDims = getEffectivePageDimensions(pageItem);
+      // Guard legacy callers that passed raw unswapped MediaBox dims for a native-rotated (/Rotate 90/270) page
+      if (
+        (nativeRot === 90 || nativeRot === 270) &&
+        pageItem.nativeRotation === undefined &&
+        embeddedImg.width > 0 &&
+        embeddedImg.height > 0
+      ) {
+        const imgLandscape = embeddedImg.width > embeddedImg.height * 1.05;
+        const dimsPortrait = effDims.height > effDims.width * 1.05;
+        const imgPortrait = embeddedImg.height > embeddedImg.width * 1.05;
+        const dimsLandscape = effDims.width > effDims.height * 1.05;
+        if ((imgLandscape && dimsPortrait) || (imgPortrait && dimsLandscape)) {
+          effDims = { width: effDims.height, height: effDims.width };
+        }
+      }
       const burnedPage = outDoc.addPage([effDims.width, effDims.height]);
       burnedPage.drawImage(embeddedImg, { x: 0, y: 0, width: effDims.width, height: effDims.height });
       continue;
     }
 
-    let targetPage;
+    let targetPage: PDFPage | undefined;
     if (pageItem.sourcePageIndex === -1) {
       if (activeCanvasBox) {
         const baseW = pageItem.widthPt || 612;
@@ -1172,101 +1520,102 @@ export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8
       } else {
         targetPage = outDoc.addPage([pageItem.widthPt || 612, pageItem.heightPt || 792]);
       }
-    } else {
-      const srcDoc = await getFilledSourceDoc(pageItem.sourceId);
-      if (!srcDoc) {
-        const effDims = getEffectivePageDimensions(pageItem);
-        targetPage = outDoc.addPage([effDims.width || 612, effDims.height || 792]);
-      } else if (activeCanvasBox) {
-        const srcPage = srcDoc.getPage(pageItem.sourcePageIndex);
-        const nativeRot = ((srcPage.getRotation().angle % 360) + 360) % 360;
-        if (nativeRot !== 0 && options.rasterizeRedactedPage) {
-          let overrideBytes: Uint8Array | undefined;
-          if (options.formValues && Object.keys(options.formValues).length > 0) {
-            let cached = flattenedSourceBytes.get(pageItem.sourceId);
-            if (!cached) {
-              cached = await srcDoc.save();
-              flattenedSourceBytes.set(pageItem.sourceId, cached);
-            }
-            overrideBytes = cached;
+    } else if (!srcDoc) {
+      const effDims = getEffectivePageDimensions(pageItem);
+      targetPage = outDoc.addPage([effDims.width || 612, effDims.height || 792]);
+    } else if (activeCanvasBox) {
+      const srcPage = srcDoc.getPage(pageItem.sourcePageIndex);
+      if (nativeRot !== 0 && options.rasterizeRedactedPage) {
+        let overrideBytes: Uint8Array | undefined;
+        if (options.formValues && Object.keys(options.formValues).length > 0) {
+          let cached = flattenedSourceBytes.get(pageItem.sourceId);
+          if (!cached) {
+            cached = await srcDoc.save();
+            flattenedSourceBytes.set(pageItem.sourceId, cached);
           }
-          const encoded = await options.rasterizeRedactedPage(
-            pageItem,
-            pageAnnotations,
-            {
-              format: 'png',
-              scale: 2.0,
-              quality: 1.0,
-            },
-            overrideBytes
-          );
-          const embeddedImg = encoded.isPng
-            ? await outDoc.embedPng(encoded.bytes)
-            : await outDoc.embedJpg(encoded.bytes);
-          const effDims = getEffectivePageDimensions(pageItem);
-          const burnedPage = outDoc.addPage([effDims.width, effDims.height]);
-          burnedPage.drawImage(embeddedImg, {
-            x: 0,
-            y: 0,
-            width: effDims.width,
-            height: effDims.height,
-          });
-          continue;
+          overrideBytes = cached;
         }
-        const srcSize = srcPage.getSize();
-        const placement = computeEmbeddedPagePlacementPdf(
-          srcSize.width,
-          srcSize.height,
-          activeCanvasBox
+        const encoded = await options.rasterizeRedactedPage(
+          pageItem,
+          effectiveAnnotations,
+          {
+            format: 'png',
+            scale: 2.0,
+            quality: 1.0,
+          },
+          overrideBytes
         );
-        targetPage = outDoc.addPage([placement.outWidthPt, placement.outHeightPt]);
-        const srcClip = getEffectiveSourceClip(activeCanvasBox);
-        const pdfClipX = placement.drawX + srcClip.x * srcSize.width;
-        const pdfClipY = placement.drawY + (1 - (srcClip.y + srcClip.h)) * srcSize.height;
-        const pdfClipW = srcClip.w * srcSize.width;
-        const pdfClipH = srcClip.h * srcSize.height;
-        const hasExpanded = canvasBoxHasExpandedMargins(activeCanvasBox);
-        const fillHex = (activeCanvasBox.fillColor || '#FFFFFF').toUpperCase();
-        if (hasExpanded && fillHex !== '#FFFFFF') {
-          const bg = parseHexColor(fillHex);
-          targetPage.drawRectangle({
-            x: 0,
-            y: 0,
-            width: placement.outWidthPt,
-            height: placement.outHeightPt,
-            color: rgb(bg.r, bg.g, bg.b),
-          });
-        }
-        let refIndex = sourceRefIndexes.get(pageItem.sourceId);
-        if (!refIndex) {
-          refIndex = buildDocCrossPageRefIndex(srcDoc);
-          sourceRefIndexes.set(pageItem.sourceId, refIndex);
-        }
-        sanitizeSourcePageForIsolatedCopy(srcDoc, pageItem.sourcePageIndex, refIndex);
-        const embeddedPage = await outDoc.embedPage(srcPage);
-        targetPage.pushOperators(
-          pushGraphicsState(),
-          rectangle(pdfClipX, pdfClipY, pdfClipW, pdfClipH),
-          clip(),
-          endPath()
-        );
-        if (hasExpanded && fillHex !== '#FFFFFF' && pdfClipW > 2 && pdfClipH > 2) {
-          // Keep transparent-paper vector PDFs white inside retained clip while avoiding 1px dark-edge halo
-          targetPage.drawRectangle({
-            x: pdfClipX + 0.5,
-            y: pdfClipY + 0.5,
-            width: pdfClipW - 1,
-            height: pdfClipH - 1,
-            color: rgb(1, 1, 1),
-          });
-        }
-        targetPage.drawPage(embeddedPage, {
-          x: placement.drawX,
-          y: placement.drawY,
-          width: srcSize.width,
-          height: srcSize.height,
+        const embeddedImg = encoded.isPng
+          ? await outDoc.embedPng(encoded.bytes)
+          : await outDoc.embedJpg(encoded.bytes);
+        const effDims = getEffectivePageDimensions(pageItem);
+        const burnedPage = outDoc.addPage([effDims.width, effDims.height]);
+        burnedPage.drawImage(embeddedImg, {
+          x: 0,
+          y: 0,
+          width: effDims.width,
+          height: effDims.height,
         });
-        targetPage.pushOperators(popGraphicsState());
+        continue;
+      }
+      const srcSize = srcPage.getSize();
+      const placement = computeEmbeddedPagePlacementPdf(
+        srcSize.width,
+        srcSize.height,
+        activeCanvasBox
+      );
+      targetPage = outDoc.addPage([placement.outWidthPt, placement.outHeightPt]);
+      const srcClip = getEffectiveSourceClip(activeCanvasBox);
+      const pdfClipX = placement.drawX + srcClip.x * srcSize.width;
+      const pdfClipY = placement.drawY + (1 - (srcClip.y + srcClip.h)) * srcSize.height;
+      const pdfClipW = srcClip.w * srcSize.width;
+      const pdfClipH = srcClip.h * srcSize.height;
+      const hasExpanded = canvasBoxHasExpandedMargins(activeCanvasBox);
+      const fillHex = (activeCanvasBox.fillColor || '#FFFFFF').toUpperCase();
+      if (hasExpanded && fillHex !== '#FFFFFF') {
+        const bg = parseHexColor(fillHex);
+        targetPage.drawRectangle({
+          x: 0,
+          y: 0,
+          width: placement.outWidthPt,
+          height: placement.outHeightPt,
+          color: rgb(bg.r, bg.g, bg.b),
+        });
+      }
+      let refIndex = sourceRefIndexes.get(pageItem.sourceId);
+      if (!refIndex) {
+        refIndex = buildDocCrossPageRefIndex(srcDoc);
+        sourceRefIndexes.set(pageItem.sourceId, refIndex);
+      }
+      sanitizeSourcePageForIsolatedCopy(srcDoc, pageItem.sourcePageIndex, refIndex);
+      const embeddedPage = await outDoc.embedPage(srcPage);
+      targetPage.pushOperators(
+        pushGraphicsState(),
+        rectangle(pdfClipX, pdfClipY, pdfClipW, pdfClipH),
+        clip(),
+        endPath()
+      );
+      if (hasExpanded && fillHex !== '#FFFFFF' && pdfClipW > 2 && pdfClipH > 2) {
+        // Keep transparent-paper vector PDFs white inside retained clip while avoiding 1px dark-edge halo
+        targetPage.drawRectangle({
+          x: pdfClipX + 0.5,
+          y: pdfClipY + 0.5,
+          width: pdfClipW - 1,
+          height: pdfClipH - 1,
+          color: rgb(1, 1, 1),
+        });
+      }
+      targetPage.drawPage(embeddedPage, {
+        x: placement.drawX,
+        y: placement.drawY,
+        width: srcSize.width,
+        height: srcSize.height,
+      });
+      targetPage.pushOperators(popGraphicsState());
+    } else {
+      const preCopied = plainBatchedPagesByPlanIdx.get(planIdx);
+      if (preCopied) {
+        targetPage = outDoc.addPage(preCopied);
       } else {
         let refIndex = sourceRefIndexes.get(pageItem.sourceId);
         if (!refIndex) {
@@ -1281,6 +1630,10 @@ export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8
 
     if (!targetPage) continue;
 
+    if (replacedOriginals.length > 0 && pageItem.sourcePageIndex !== -1 && !activeCanvasBox) {
+      scrubReplacedTextFromPdfPage(targetPage, outDoc, replacedOriginals);
+    }
+
     if (pageItem.rotation !== 0) {
       const existingAngle = targetPage.getRotation().angle;
       targetPage.setRotation(degrees((existingAngle + pageItem.rotation) % 360));
@@ -1288,7 +1641,7 @@ export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8
 
     const { width: pageW, height: pageH } = targetPage.getSize();
     const { repairLayers, solidRepairLayers, foregroundLayers, redactionLayers } =
-      orderAnnotationsForTwoPassExport(pageAnnotations);
+      orderAnnotationsForTwoPassExport(effectiveAnnotations);
 
     // Pass 1: Draw all healed background origin patches FIRST so swapped/overlapping cutouts sit cleanly on top
     for (const repair of repairLayers) {
@@ -1573,7 +1926,22 @@ export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8
     }
   }
 
-  if (options.scrubMetadata) {
+  // Preserve /Outlines (bookmarks) on plain full-document exports (never when redacted or split)
+  if (!anyRedactionsInDoc && plainOutlineSources.length === 1) {
+    try {
+      copyPdfOutlinesWithPageMap(
+        plainOutlineSources[0].srcDoc,
+        outDoc,
+        plainOutlineSources[0].pageRefMap
+      );
+    } catch {
+      // Skip malformed outline trees gracefully
+    }
+  }
+
+  // Always scrub metadata when redactions are present so author/title/subject never leak
+  const effectiveScrubMetadata = options.scrubMetadata || anyRedactionsInDoc;
+  if (effectiveScrubMetadata) {
     outDoc.setTitle('');
     outDoc.setAuthor('');
     outDoc.setSubject('');

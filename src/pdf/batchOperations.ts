@@ -141,6 +141,7 @@ export function findBatchMatches(params: {
           runId: `${run.id}::m${occ}`,
           text: m[0],
           rect,
+          runRect: { ...run.rect },
         });
         occ += 1;
         if (occ > 32) break; // guard pathological inputs
@@ -165,6 +166,7 @@ export function findBatchMatches(params: {
           runId: `${ann.id}::m${occ}`,
           text: m[0],
           rect,
+          runRect: { ...ann.rect },
         });
         occ += 1;
         if (occ > 32) break;
@@ -352,6 +354,10 @@ function rectOverlapRatio(a: NormalizedRect, b: NormalizedRect): number {
 /**
  * Converts a batch of search matches into deduplicated redaction or highlight
  * annotations across every matched page (skips already-covered matches).
+ *
+ * Security: For `kind === 'redact'`, always covers the full source text run (`match.runRect`)
+ * with generous edge padding instead of character-count sub-rect interpolation, so proportional
+ * fonts can NEVER leave leading or trailing digits exposed.
  */
 export function buildBatchAnnotationsFromMatches(params: {
   matches: SearchMatch[];
@@ -363,11 +369,30 @@ export function buildBatchAnnotationsFromMatches(params: {
   const created: PdfAnnotation[] = [];
 
   matches.forEach((match, idx) => {
+    let targetRect: NormalizedRect;
+    if (kind === 'redact') {
+      const base = match.runRect ?? match.rect;
+      const padX = Math.max(0.004, Math.min(0.008, base.w * 0.03));
+      const padY = Math.max(0.0025, Math.min(0.006, base.h * 0.14));
+      const x0 = clamp01(base.x - padX);
+      const y0 = clamp01(base.y - padY);
+      const x1 = clamp01(base.x + base.w + padX);
+      const y1 = clamp01(base.y + base.h + padY);
+      targetRect = {
+        x: x0,
+        y: y0,
+        w: Math.max(0.012, x1 - x0),
+        h: Math.max(0.012, y1 - y0),
+      };
+    } else {
+      targetRect = match.rect;
+    }
+
     const alreadyCovered = [...existingAnnotations, ...created].some(
       (ann) =>
         ann.pageId === match.pageId &&
         ann.kind === kind &&
-        rectOverlapRatio(ann.rect, match.rect) > 0.65
+        rectOverlapRatio(ann.rect, targetRect) > 0.65
     );
     if (alreadyCovered) return;
 
@@ -375,7 +400,7 @@ export function buildBatchAnnotationsFromMatches(params: {
       id: `batch-${kind}-${nowSeed}-${idx}`,
       pageId: match.pageId,
       kind,
-      rect: match.rect,
+      rect: targetRect,
       color: kind === 'redact' ? '#000000' : '#FACC15',
       opacity: kind === 'redact' ? 1 : 0.36,
     });

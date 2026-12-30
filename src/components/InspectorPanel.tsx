@@ -1750,7 +1750,7 @@ export const InspectorPanel = memo(function InspectorPanel({
                       className="mt-0.5 h-4 w-4 rounded border-[#D1D5DB] text-[#1D4ED8] focus:ring-blue-600"
                     />
                     <span className="text-xs text-[#374151] leading-snug">
-                      Strip hidden Author, Title, Creator &amp; Producer metadata on export
+                      Strip Author, Title, Creator &amp; Producer metadata on plain export (redacted exports always strip metadata automatically)
                     </span>
                   </label>
 
@@ -1839,7 +1839,7 @@ export const InspectorPanel = memo(function InspectorPanel({
                     <p className="text-[10.5px] text-[#6B7280] leading-snug">
                       {cachedAiSummary.cachedCount > 0
                         ? `${cachedAiSummary.cachedCount} public ONNX model file(s) cached locally for instant offline reuse — preserved across document wipes (zero document data stored).`
-                        : 'Models download only on-demand when you run Local OCR or Magic Erase, and stay cached for repeat visits.'}
+                        : 'Pinned open-source ONNX models download once from Hugging Face to browser cache when you run OCR or Magic Erase. Your images never leave your device.'}
                     </p>
                     {cachedAiSummary.cachedCount > 0 && (
                       <button

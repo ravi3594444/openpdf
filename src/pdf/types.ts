@@ -90,10 +90,14 @@ export interface PdfPageItem {
   sourcePageIndex: number;
   /** Additional clockwise rotation applied by user */
   rotation: PageRotation;
-  /** Page width in PDF points (portrait reference) */
+  /** Page width in PDF points (displayed width at user rotation = 0) */
   widthPt: number;
-  /** Page height in PDF points (portrait reference) */
+  /** Page height in PDF points (displayed height at user rotation = 0) */
   heightPt: number;
+  /** Native /Rotate angle already stored on the source PDF page (0 | 90 | 180 | 270) */
+  nativeRotation?: PageRotation;
+  /** Native pixel dimensions when the page originates from an embedded raster image/screenshot */
+  nativeImagePx?: { width: number; height: number };
   /** Optional non-destructive crop / margin-expansion frame in post-rotation source coordinates */
   canvasBox?: PageCanvasBox;
   /** True when created via "Start from Blank" so empty pages do not prompt for screenshot OCR */
@@ -328,5 +332,8 @@ export interface SearchMatch {
   pageNumber: number;
   runId: string;
   text: string;
+  /** Tight approximate token rect for search preview and highlight annotations */
   rect: NormalizedRect;
+  /** Full source text-run bounding box so fail-closed redactions never leak digits in proportional fonts */
+  runRect?: NormalizedRect;
 }

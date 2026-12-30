@@ -266,7 +266,7 @@ export function MobileBottomDock({
           </div>
         </div>
       ) : totalPages > 0 ? (
-        <div className="px-3 py-0.5 bg-[#F8FAFC]/95 border-t border-[#DCE0E6] flex items-center justify-between gap-2">
+        <div className="px-3 py-1 bg-[#F8FAFC]/95 border-t border-[#DCE0E6] flex items-center justify-between gap-2">
           {/* Quick Page Stepper + Pages Sheet trigger */}
           <div className="inline-flex items-center rounded-md border border-[#D5D9E0] bg-white overflow-hidden">
             <button
@@ -274,17 +274,17 @@ export function MobileBottomDock({
               onClick={onPrevPage}
               disabled={currentPageNumber <= 1}
               aria-label="Previous page"
-              className="h-[26px] w-7 inline-flex items-center justify-center text-[#374151] disabled:opacity-35"
+              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center text-[#374151] disabled:opacity-35"
             >
-              <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={onOpenPagesSheet}
               aria-label="Open pages list"
-              className="h-[26px] px-2 border-x border-[#E5E7EB] font-mono text-[11px] font-medium text-[#111827] inline-flex items-center gap-1 tabular-nums"
+              className="min-h-[40px] px-2.5 border-x border-[#E5E7EB] font-mono text-xs font-medium text-[#111827] inline-flex items-center gap-1 tabular-nums"
             >
-              <Layers className="w-3 h-3 text-[#4B5563]" aria-hidden="true" />
+              <Layers className="w-3.5 h-3.5 text-[#4B5563]" aria-hidden="true" />
               <span>
                 {currentPageNumber}/{totalPages}
               </span>
@@ -294,9 +294,9 @@ export function MobileBottomDock({
               onClick={onNextPage}
               disabled={currentPageNumber >= totalPages}
               aria-label="Next page"
-              className="h-[26px] w-7 inline-flex items-center justify-center text-[#374151] disabled:opacity-35"
+              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center text-[#374151] disabled:opacity-35"
             >
-              <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+              <ChevronRight className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
 
@@ -306,26 +306,26 @@ export function MobileBottomDock({
               type="button"
               onClick={onZoomOut}
               aria-label="Mobile zoom out"
-              className="h-[26px] w-7 inline-flex items-center justify-center text-[#374151]"
+              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center text-[#374151]"
             >
-              <Minus className="w-3 h-3" aria-hidden="true" />
+              <Minus className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={onFitWidth}
               aria-label="Fit page width"
-              className="h-[26px] px-2 border-x border-[#E5E7EB] inline-flex items-center gap-1 font-mono text-[11px] font-medium text-[#111827] tabular-nums"
+              className="min-h-[40px] px-2.5 border-x border-[#E5E7EB] inline-flex items-center gap-1 font-mono text-xs font-medium text-[#111827] tabular-nums"
             >
-              <Maximize2 className="w-3 h-3 text-[#4B5563]" aria-hidden="true" />
+              <Maximize2 className="w-3.5 h-3.5 text-[#4B5563]" aria-hidden="true" />
               <span>{Math.round(zoom * 100)}%</span>
             </button>
             <button
               type="button"
               onClick={onZoomIn}
               aria-label="Mobile zoom in"
-              className="h-[26px] w-7 inline-flex items-center justify-center text-[#374151]"
+              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center text-[#374151]"
             >
-              <Plus className="w-3 h-3" aria-hidden="true" />
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
         </div>

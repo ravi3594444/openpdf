@@ -360,7 +360,7 @@ export const PdfCanvasStage = memo(function PdfCanvasStage({
           onDropPdfFile(file);
         }
       }}
-      className="relative flex-1 h-full overflow-auto bg-[#E6E8EC] py-3 px-2.5 sm:py-6 sm:px-8"
+      className="relative flex-1 min-w-0 h-full overflow-auto bg-[#E6E8EC] py-3 px-2.5 sm:py-6 sm:px-8"
     >
       {isFileDragging && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-6 pointer-events-none">

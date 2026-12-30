@@ -64,7 +64,9 @@ import {
 import {
   buildExportedPdf,
   buildPdfFromImages,
+  buildUnicodeFormAnnotationsForPage,
   createSampleContractPdf,
+  extractUnicodeFormOverlays,
   flattenFormValuesIntoPdfBytes,
   inspectPdfSource,
 } from './pdf/pdfEngine';
@@ -133,6 +135,7 @@ import {
 } from './pdf/moveRegion';
 import {
   SUPPORTED_IMPORT_ACCEPT,
+  computeNativeImageExportPixelSize,
   computeNativeImageExportScale,
   convertAnyFileToPdfBytes,
   exportDocumentAsFormat,
@@ -483,7 +486,8 @@ export default function App() {
   const [formFields, setFormFields] = useState<AcroFormFieldItem[]>([]);
   const [formValues, setFormValues] = useState<Record<string, string | boolean>>({});
   const [metadata, setMetadata] = useState<PdfMetadataInfo>(EMPTY_METADATA);
-  const [scrubMetadata, setScrubMetadata] = useState(true);
+  const [scrubMetadata, setScrubMetadata] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [autoWipeAfterExport, setAutoWipeAfterExport] = useState(false);
   const [idleAutoWipeEnabled, setIdleAutoWipeEnabled] = useState(false);
   const [idleRemainingMs, setIdleRemainingMs] = useState(IDLE_WIPE_DURATION_MS);
@@ -677,16 +681,16 @@ export default function App() {
     };
   }, []);
 
-  // Protect users from accidentally closing a tab with unsaved document edits
+  // Protect users from accidentally closing a tab with unsaved document edits (annotations, page rotations/deletions/merges, form values, or metadata)
   useEffect(() => {
-    if (annotations.length === 0) return;
+    if (!hasUnsavedChanges && annotations.length === 0 && historyPast.length === 0) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = '';
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [annotations.length]);
+  }, [hasUnsavedChanges, annotations.length, historyPast.length]);
 
   // Surface unexpected background async/worker rejections gently instead of failing silently
   useEffect(() => {
@@ -911,6 +915,7 @@ export default function App() {
       setMetadata(EMPTY_METADATA);
       setHistoryPast([]);
       setHistoryFuture([]);
+      setHasUnsavedChanges(false);
       setActivePageId(null);
       setSelectedAnnotationId(null);
       setTextRunsByPage({});
@@ -1037,6 +1042,8 @@ export default function App() {
           rotation: 0,
           widthPt: dim.widthPt || 612,
           heightPt: dim.heightPt || 792,
+          ...(dim.nativeRotation ? { nativeRotation: dim.nativeRotation } : {}),
+          ...(dim.nativeImagePx ? { nativeImagePx: dim.nativeImagePx } : {}),
           ...(options?.isBlankOrigin ? { isBlankOrigin: true } : {}),
         }));
 
@@ -1062,6 +1069,7 @@ export default function App() {
           setAnnotations([]);
           setHistoryPast([]);
           setHistoryFuture([]);
+          setHasUnsavedChanges(false);
           setMetadata(info.metadata);
           setFormFields(info.formFields);
           const initValues: Record<string, string | boolean> = {};
@@ -1102,6 +1110,7 @@ export default function App() {
         } else {
           setHistoryPast((prev) => [...prev.slice(-24), { pages, annotations }]);
           setHistoryFuture([]);
+          setHasUnsavedChanges(true);
           setSourceFiles((prev) => ({ ...prev, [sourceId]: workingBytes }));
           setPages((prev) => [...prev, ...newPages]);
           if (Object.keys(seededRuns).length > 0) {
@@ -1308,7 +1317,31 @@ export default function App() {
   const pushHistory = useCallback(() => {
     setHistoryPast((prev) => [...prev.slice(-29), { pages, annotations }]);
     setHistoryFuture([]);
+    setHasUnsavedChanges(true);
   }, [annotations, pages]);
+
+  const handleFitWidth = useCallback(() => {
+    if (!activePage) return;
+    isAutoZoomRef.current = true;
+    const dims = getEffectivePageDimensions(activePage);
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+    const containerW =
+      stageContainerRef.current?.clientWidth ||
+      (typeof window !== 'undefined' ? window.innerWidth : 800);
+    const containerH =
+      stageContainerRef.current?.clientHeight ||
+      (typeof window !== 'undefined' ? window.innerHeight : 600);
+    const fitW = computeFitWidthZoom(dims.width, containerW, isMobile ? 28 : 76);
+    const availH = Math.max(200, containerH - (isMobile ? 28 : 48));
+    const fitH = Math.max(0.35, Math.min(3.0, Math.round((availH / Math.max(120, dims.height)) * 100) / 100));
+    // If already fitted to width and the page still overflows vertically, toggle cleanly to fit whole page
+    if (Math.abs(zoomRef.current - fitW) < 0.015 && fitH < fitW - 0.02) {
+      isAutoZoomRef.current = false;
+      setZoom(fitH);
+    } else {
+      setZoom(fitW);
+    }
+  }, [activePage]);
 
   const handleUndo = useCallback(() => {
     if (historyPast.length === 0) return;
@@ -1494,13 +1527,7 @@ export default function App() {
       if ((e.metaKey || e.ctrlKey) && e.key === '0') {
         e.preventDefault();
         if (e.shiftKey && activePage) {
-          isAutoZoomRef.current = true;
-          const dims = getEffectivePageDimensions(activePage);
-          const containerW =
-            stageContainerRef.current?.clientWidth ||
-            (typeof window !== 'undefined' ? window.innerWidth : 900);
-          const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
-          setZoom(computeFitWidthZoom(dims.width, containerW, isMobile ? 24 : 56));
+          handleFitWidth();
         } else {
           isAutoZoomRef.current = false;
           setZoom(1);
@@ -2045,6 +2072,9 @@ export default function App() {
       pdfBytes.fill(0);
 
       setLastExportedBytes(exportedSize);
+      if (!subsetPages) {
+        setHasUnsavedChanges(false);
+      }
       const redCount = latestAnnotations.filter(
         (a) => a.kind === 'redact' && targetPages.some((p) => p.id === a.pageId)
       ).length;
@@ -2183,6 +2213,14 @@ export default function App() {
         rawSource && targetPage.sourcePageIndex !== -1
           ? await flattenFormValuesIntoPdfBytes(rawSource, formValues)
           : rawSource;
+      const unicodeOverlays =
+        rawSource && targetPage.sourcePageIndex !== -1 && Object.keys(formValues).length > 0
+          ? await extractUnicodeFormOverlays(rawSource, formValues)
+          : [];
+      const unicodeFormAnns = buildUnicodeFormAnnotationsForPage(targetPage, unicodeOverlays);
+      const effectivePageAnns =
+        unicodeFormAnns.length > 0 ? [...unicodeFormAnns, ...pageAnns] : pageAnns;
+      const exactPixelSize = computeNativeImageExportPixelSize(targetPage);
       const canvasEl = pageCanvasesRef.current.get(targetPage.id);
       const rawNativeScale = canvasEl?.dataset.nativePxPerPt
         ? Number(canvasEl.dataset.nativePxPerPt)
@@ -2195,10 +2233,11 @@ export default function App() {
       const { bytes } = await rasterizePageWithBurnedRedactions({
         pageItem: targetPage,
         sourceBytes: flattenedSource,
-        pageAnnotations: pageAnns,
+        pageAnnotations: effectivePageAnns,
         format: isJpg ? 'jpeg' : 'png',
         quality: isJpg ? 0.92 : undefined,
         scale: exportScale,
+        exactPixelSize,
       });
       if (flattenedSource && flattenedSource !== rawSource) {
         flattenedSource.fill(0);
@@ -2214,6 +2253,9 @@ export default function App() {
       triggerBinaryDownload(bytes, outName, isJpg ? 'image/jpeg' : 'image/png');
       bytes.fill(0);
       setLastExportedBytes(exportedSize);
+      if (currentPages.length === 1) {
+        setHasUnsavedChanges(false);
+      }
       const redCount = pageAnns.filter((a) => a.kind === 'redact').length;
       if (autoWipeAfterExport && sourceDocumentFormat === 'image') {
         await handleZeroTraceWipe(
@@ -3167,6 +3209,7 @@ export default function App() {
   }, [loadSampleDocument]);
 
   const handleChangeFormValue = useCallback((name: string, value: string | boolean) => {
+    setHasUnsavedChanges(true);
     setFormValues((prev) => ({ ...prev, [name]: value }));
   }, []);
 
@@ -3298,16 +3341,7 @@ export default function App() {
           isAutoZoomRef.current = false;
           setZoom(1);
         }}
-        onFitWidth={() => {
-          if (!activePage) return;
-          isAutoZoomRef.current = true;
-          const dims = getEffectivePageDimensions(activePage);
-          const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
-          const containerW =
-            stageContainerRef.current?.clientWidth ||
-            (typeof window !== 'undefined' ? window.innerWidth : 800);
-          setZoom(computeFitWidthZoom(dims.width, containerW, isMobile ? 24 : 56));
-        }}
+        onFitWidth={handleFitWidth}
         canUndo={historyPast.length > 0}
         canRedo={historyFuture.length > 0}
         onUndo={handleUndo}
@@ -3625,9 +3659,10 @@ export default function App() {
                 onClearAllRedactions={handleClearAllRedactions}
                 formFields={formFields}
                 formValues={formValues}
-                onChangeFormValue={(name, value) =>
-                  setFormValues((prev) => ({ ...prev, [name]: value }))
-                }
+                onChangeFormValue={(name, value) => {
+                  setHasUnsavedChanges(true);
+                  setFormValues((prev) => ({ ...prev, [name]: value }));
+                }}
                 savedSignatures={savedSignatures}
                 activeSignatureId={activeSignature?.id ?? null}
                 onSelectSignature={(sigId) => {
@@ -3654,7 +3689,10 @@ export default function App() {
                 onProtectPdfClick={() => setProtectModalOpen(true)}
                 onPrintPdf={() => void handlePrintPdf()}
                 metadata={metadata}
-                onChangeMetadata={(patch) => setMetadata((prev) => ({ ...prev, ...patch }))}
+                onChangeMetadata={(patch) => {
+                  setHasUnsavedChanges(true);
+                  setMetadata((prev) => ({ ...prev, ...patch }));
+                }}
                 scrubMetadata={scrubMetadata}
                 onToggleScrubMetadata={setScrubMetadata}
                 autoWipeAfterExport={autoWipeAfterExport}
@@ -3725,15 +3763,7 @@ export default function App() {
               isAutoZoomRef.current = false;
               setZoom((z) => Math.max(MIN_EDITOR_ZOOM, Math.round((z - 0.2) * 100) / 100));
             }}
-            onFitWidth={() => {
-              if (!activePage) return;
-              isAutoZoomRef.current = true;
-              const dims = getEffectivePageDimensions(activePage);
-              const containerW =
-                stageContainerRef.current?.clientWidth ||
-                (typeof window !== 'undefined' ? window.innerWidth : 390);
-              setZoom(computeFitWidthZoom(dims.width, containerW, 24));
-            }}
+            onFitWidth={handleFitWidth}
             selectedAnnotation={selectedAnnotation}
             onCopySelected={handleCopySelectedAnnotation}
             onDuplicateSelected={() => {

@@ -156,6 +156,40 @@ export function computeNativeImageExportScale(params: {
   return fallback;
 }
 
+/**
+ * Computes exact integer pixel dimensions for exporting a raster-origin page (screenshot/photo)
+ * at its true 1:1 native pixel resolution, accounting for user rotation and non-destructive crop/margins.
+ */
+export function computeNativeImageExportPixelSize(
+  page: Pick<PdfPageItem, 'rotation' | 'canvasBox' | 'nativeImagePx'>
+): { width: number; height: number } | undefined {
+  const native = page.nativeImagePx;
+  if (
+    !native ||
+    !Number.isFinite(native.width) ||
+    !Number.isFinite(native.height) ||
+    native.width < 16 ||
+    native.height < 16
+  ) {
+    return undefined;
+  }
+  const isUserRotated = page.rotation === 90 || page.rotation === 270;
+  const baseW = isUserRotated ? native.height : native.width;
+  const baseH = isUserRotated ? native.width : native.height;
+  const box = page.canvasBox;
+  const hasCustomBox =
+    box != null &&
+    Number.isFinite(box.w) &&
+    Number.isFinite(box.h) &&
+    (Math.abs(box.w - 1) > 1e-4 || Math.abs(box.h - 1) > 1e-4);
+  const width = Math.max(1, Math.round(hasCustomBox ? baseW * box!.w : baseW));
+  const height = Math.max(1, Math.round(hasCustomBox ? baseH * box!.h : baseH));
+  if (width > 12000 || height > 12000) {
+    return undefined;
+  }
+  return { width, height };
+}
+
 export function detectDocumentFormat(fileName: string, mimeType = ''): DocumentSourceFormat {
   const lower = fileName.trim().toLowerCase();
   const mime = mimeType.trim().toLowerCase();

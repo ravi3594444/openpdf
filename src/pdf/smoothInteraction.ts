@@ -34,7 +34,7 @@ export function computeInitialDocumentZoom(params: {
   isMobile: boolean;
 }): number {
   const { pageWidthPt, containerWidthPx, isMobile } = params;
-  const paddingPx = isMobile ? 24 : 56;
+  const paddingPx = isMobile ? 28 : 76;
   const available = Math.max(240, containerWidthPx - paddingPx);
   const raw = available / Math.max(120, pageWidthPt);
   const maxInitial = isMobile ? 2.0 : 1.65;

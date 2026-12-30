@@ -9,6 +9,7 @@ import type {
 } from './types';
 import {
   computeSafeCanvasDpr,
+  computeViewportTextRectFromTransform,
   groupTextFragmentsIntoBlocks,
   pickDominantBackgroundRgb,
   pickReadableInkForBackground,
@@ -110,14 +111,23 @@ export async function renderPageToCanvas(params: {
   scale: number;
   canvas: HTMLCanvasElement;
   dpr?: number;
+  disableAnnotations?: boolean;
+  exactPixelSize?: { width: number; height: number };
 }): Promise<{ cssWidth: number; cssHeight: number; nativeImagePxPerPt?: number }> {
-  const { pageItem, sourceBytes, scale, canvas } = params;
+  const {
+    pageItem,
+    sourceBytes,
+    scale,
+    canvas,
+    disableAnnotations = false,
+    exactPixelSize,
+  } = params;
   cancelCanvasRender(canvas);
 
   const deviceDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
   // Keep display canvases at >=2.25x backing resolution on 1x monitors (capped safely by computeSafeCanvasDpr)
   // so 1080p/Retina screenshots never get crushed to blurry 792px canvases and OCR samples native pixels!
-  const requestedDpr = params.dpr ?? Math.max(deviceDpr, 2.25);
+  const requestedDpr = exactPixelSize ? 1 : (params.dpr ?? Math.max(deviceDpr, 2.25));
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return { cssWidth: Math.round(612 * scale), cssHeight: Math.round(792 * scale) };
 
@@ -129,9 +139,15 @@ export async function renderPageToCanvas(params: {
     const baseH = isRotated ? pageItem.widthPt : pageItem.heightPt;
     const effW = canvasBox ? Math.max(36, baseW * canvasBox.w) : baseW;
     const effH = canvasBox ? Math.max(36, baseH * canvasBox.h) : baseH;
-    const cssWidth = Math.max(1, Math.round(effW * scale));
-    const cssHeight = Math.max(1, Math.round(effH * scale));
-    const safeDpr = computeSafeCanvasDpr({ cssWidth, cssHeight, requestedDpr });
+    const cssWidth = exactPixelSize
+      ? Math.max(1, Math.round(exactPixelSize.width))
+      : Math.max(1, Math.round(effW * scale));
+    const cssHeight = exactPixelSize
+      ? Math.max(1, Math.round(exactPixelSize.height))
+      : Math.max(1, Math.round(effH * scale));
+    const safeDpr = exactPixelSize
+      ? 1
+      : computeSafeCanvasDpr({ cssWidth, cssHeight, requestedDpr });
 
     canvas.width = Math.max(1, Math.round(cssWidth * safeDpr));
     canvas.height = Math.max(1, Math.round(cssHeight * safeDpr));
@@ -145,10 +161,10 @@ export async function renderPageToCanvas(params: {
       ctx.fillRect(0, 0, cssWidth, cssHeight);
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(
-        (-canvasBox.x + clip.x) * baseW * scale,
-        (-canvasBox.y + clip.y) * baseH * scale,
-        clip.w * baseW * scale,
-        clip.h * baseH * scale
+        (-canvasBox.x + clip.x) * (cssWidth / Math.max(1e-4, canvasBox.w)),
+        (-canvasBox.y + clip.y) * (cssHeight / Math.max(1e-4, canvasBox.h)),
+        clip.w * (cssWidth / Math.max(1e-4, canvasBox.w)),
+        clip.h * (cssHeight / Math.max(1e-4, canvasBox.h))
       );
     } else {
       ctx.fillStyle = '#FFFFFF';
@@ -163,30 +179,44 @@ export async function renderPageToCanvas(params: {
   try {
   const pdfPage = await doc.getPage(pageItem.sourcePageIndex + 1);
   const totalRotation = ((pdfPage.rotate || 0) + pageItem.rotation) % 360;
+  const unitVp = pdfPage.getViewport({ scale: 1, rotation: totalRotation });
   const baseCssViewport = pdfPage.getViewport({ scale, rotation: totalRotation });
-  const cssWidth = canvasBox
-    ? Math.max(1, Math.round(baseCssViewport.width * canvasBox.w))
-    : Math.max(1, Math.floor(baseCssViewport.width));
-  const cssHeight = canvasBox
-    ? Math.max(1, Math.round(baseCssViewport.height * canvasBox.h))
-    : Math.max(1, Math.floor(baseCssViewport.height));
+  const cssWidth = exactPixelSize
+    ? Math.max(1, Math.round(exactPixelSize.width))
+    : canvasBox
+      ? Math.max(1, Math.round(baseCssViewport.width * canvasBox.w))
+      : Math.max(1, Math.floor(baseCssViewport.width));
+  const cssHeight = exactPixelSize
+    ? Math.max(1, Math.round(exactPixelSize.height))
+    : canvasBox
+      ? Math.max(1, Math.round(baseCssViewport.height * canvasBox.h))
+      : Math.max(1, Math.floor(baseCssViewport.height));
 
-  const safeDpr = computeSafeCanvasDpr({
-    cssWidth,
-    cssHeight,
-    requestedDpr,
-  });
-  const renderViewport = pdfPage.getViewport({ scale: scale * safeDpr, rotation: totalRotation });
+  const safeDpr = exactPixelSize
+    ? 1
+    : computeSafeCanvasDpr({
+        cssWidth,
+        cssHeight,
+        requestedDpr,
+      });
+  const effectiveRenderScale = exactPixelSize
+    ? exactPixelSize.width / Math.max(1, unitVp.width * (canvasBox ? canvasBox.w : 1))
+    : scale * safeDpr;
+  const renderViewport = pdfPage.getViewport({ scale: effectiveRenderScale, rotation: totalRotation });
 
   // Re-cancel in case another call started while awaiting getPage
   cancelCanvasRender(canvas);
 
-  const targetPixelW = canvasBox
-    ? Math.max(1, Math.round(cssWidth * safeDpr))
-    : Math.max(1, Math.floor(renderViewport.width));
-  const targetPixelH = canvasBox
-    ? Math.max(1, Math.round(cssHeight * safeDpr))
-    : Math.max(1, Math.floor(renderViewport.height));
+  const targetPixelW = exactPixelSize
+    ? Math.max(1, Math.round(exactPixelSize.width))
+    : canvasBox
+      ? Math.max(1, Math.round(cssWidth * safeDpr))
+      : Math.max(1, Math.floor(renderViewport.width));
+  const targetPixelH = exactPixelSize
+    ? Math.max(1, Math.round(exactPixelSize.height))
+    : canvasBox
+      ? Math.max(1, Math.round(cssHeight * safeDpr))
+      : Math.max(1, Math.floor(renderViewport.height));
 
   // Double-buffer whenever the visible canvas already has painted pixels so zooming or rotating
   // NEVER blanks the sheet to white mid-render; blit atomically once pdf.js completes!
@@ -246,18 +276,22 @@ export async function renderPageToCanvas(params: {
         clipH - whiteInset * 2
       );
     }
+    const annotationMode = disableAnnotations ? pdfjsLib.AnnotationMode.DISABLE : undefined;
     renderTask = pdfPage.render({
       canvasContext: drawCtx,
       viewport: renderViewport,
       transform: [1, 0, 0, 1, destX, destY],
       background: 'rgba(0,0,0,0)',
       canvas: drawCanvas,
+      ...(annotationMode !== undefined ? { annotationMode } : {}),
     });
   } else {
+    const annotationMode = disableAnnotations ? pdfjsLib.AnnotationMode.DISABLE : undefined;
     renderTask = pdfPage.render({
       canvasContext: drawCtx,
       viewport: renderViewport,
       canvas: drawCanvas,
+      ...(annotationMode !== undefined ? { annotationMode } : {}),
     });
   }
   activeRenderTasks.set(canvas, renderTask);
@@ -684,13 +718,14 @@ export async function extractTextRunsForPage(params: {
         : commonMeta?.ascent) ?? 0.85;
     const ascentRatio = Math.max(0.68, Math.min(0.95, rawAscent));
 
-    const left = tx[4];
-    const top = tx[5] - fontHeight * ascentRatio;
-
-    const x = Math.max(0, Math.min(0.99, left / viewport.width));
-    const y = Math.max(0, Math.min(0.99, top / viewport.height));
-    const w = Math.max(0.008, Math.min(1 - x, itemWidth / viewport.width));
-    const h = Math.max(0.01, Math.min(1 - y, (fontHeight * 1.15) / viewport.height));
+    const { rect, isVertical } = computeViewportTextRectFromTransform({
+      tx,
+      itemWidthPx: itemWidth,
+      fontHeightPx: fontHeight,
+      ascentRatio,
+      viewportWidth: viewport.width,
+      viewportHeight: viewport.height,
+    });
 
     const styleFamily = styleEntry?.fontFamily ?? '';
     const combinedFontHint = `${commonMeta?.realName || ''} ${rawItem.fontName || ''} ${styleFamily}`.trim();
@@ -701,11 +736,12 @@ export async function extractTextRunsForPage(params: {
 
     fragments.push({
       text: str,
-      rect: { x, y, w, h },
+      rect,
       fontSizePt: exactPt,
       fontName: combinedFontHint,
       ascentRatio,
       baselineY,
+      ...(isVertical ? { isVertical: true } : {}),
       ...(commonMeta?.isBold !== undefined ? { isBoldHint: commonMeta.isBold } : {}),
       ...(commonMeta?.isItalic !== undefined ? { isItalicHint: commonMeta.isItalic } : {}),
       ...(commonMeta?.isMonospace !== undefined ? { isMonospaceHint: commonMeta.isMonospace } : {}),
@@ -740,6 +776,7 @@ export async function rasterizePageWithBurnedRedactions(params: {
   format?: 'png' | 'jpeg';
   scale?: number;
   quality?: number;
+  exactPixelSize?: { width: number; height: number };
 }): Promise<{ bytes: Uint8Array; isPng: boolean }> {
   const {
     pageItem,
@@ -748,8 +785,10 @@ export async function rasterizePageWithBurnedRedactions(params: {
     format = 'png',
     scale = 2.0,
     quality = 0.92,
+    exactPixelSize,
   } = params;
   const canvas = document.createElement('canvas');
+  const hasRedactions = pageAnnotations.some((a) => a.kind === 'redact');
 
   await renderPageToCanvas({
     pageItem,
@@ -757,6 +796,8 @@ export async function rasterizePageWithBurnedRedactions(params: {
     scale,
     canvas,
     dpr: 1,
+    disableAnnotations: hasRedactions,
+    exactPixelSize,
   });
 
   const ctx = canvas.getContext('2d');

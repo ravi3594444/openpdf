@@ -216,11 +216,33 @@ export function extractVerifiedGlyphsFromRun(params: {
     }
   }
 
-  // 3. Extract each verified glyph's de-blended RGBA bitmap with exact baseline offset
+  // 3. Extract each verified glyph's de-blended RGBA bitmap with exact baseline offset.
+  //    Reject any glyph whose boundary gap against a neighboring character is NOT strictly ink-free
+  //    (anti-aliasing bleed, italic overhang, or tight kerning) so reused donor cells can NEVER
+  //    stamp stray slivers of neighboring letters onto edited screenshot lines!
+  const CLEAN_VALLEY_THRESH = 0.035;
+  const hasInkFreeGap = (fromX: number, toX: number): boolean => {
+    if (toX < fromX) return false;
+    for (let x = fromX; x <= toX; x++) {
+      if (colPeak[x] < CLEAN_VALLEY_THRESH) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   const glyphs: DonorGlyph[] = [];
   for (let i = 0; i < intervals.length; i++) {
     const iv = intervals[i];
     const ch = nonSpaceChars[i];
+
+    // Strict neighbor isolation: both sides facing another character MUST have a clean zero-ink valley
+    if (i > 0 && !hasInkFreeGap(intervals[i - 1].x1 + 1, iv.x0 - 1)) {
+      continue;
+    }
+    if (i < intervals.length - 1 && !hasInkFreeGap(iv.x1 + 1, intervals[i + 1].x0 - 1)) {
+      continue;
+    }
 
     // Find tight vertical ink span inside this glyph's columns (including soft 0.04 anti-alias fringe)
     let gy0 = ih;
@@ -236,10 +258,21 @@ export function extractVerifiedGlyphsFromRun(params: {
     }
     if (gy1 < gy0) continue;
 
-    // Include 1px horizontal fringe strictly if it sits inside a clean zero-ink neighbor gap
-    const leftPad = iv.x0 > 0 && (i === 0 || iv.x0 - intervals[i - 1].x1 >= 3) ? 1 : 0;
+    // Include 1px horizontal anti-alias fringe ONLY when separated from any neighbor by >= 2 clean empty columns
+    const leftPad =
+      iv.x0 > 0 &&
+      colPeak[iv.x0 - 1] < 0.08 &&
+      (i === 0 ||
+        (iv.x0 - intervals[i - 1].x1 >= 4 && colPeak[iv.x0 - 2] < CLEAN_VALLEY_THRESH))
+        ? 1
+        : 0;
     const rightPad =
-      iv.x1 < iw - 1 && (i === intervals.length - 1 || intervals[i + 1].x0 - iv.x1 >= 3) ? 1 : 0;
+      iv.x1 < iw - 1 &&
+      colPeak[iv.x1 + 1] < 0.08 &&
+      (i === intervals.length - 1 ||
+        (intervals[i + 1].x0 - iv.x1 >= 4 && colPeak[iv.x1 + 2] < CLEAN_VALLEY_THRESH))
+        ? 1
+        : 0;
     const bx0 = iv.x0 - leftPad;
     const bx1 = iv.x1 + rightPad;
     const bw = bx1 - bx0 + 1;
@@ -271,6 +304,31 @@ export function extractVerifiedGlyphsFromRun(params: {
         rgba[dstP + 3] = a;
       }
     }
+
+    // Final safety check: if a neighbor sits within 1px of this cell and the extracted edge column
+    // carries stray high-alpha ink disconnected from the cell interior, reject the cell cleanly
+    let edgeContaminated = false;
+    if (bw >= 3) {
+      if (i > 0 && leftPad === 0 && iv.x0 - intervals[i - 1].x1 <= 2) {
+        let edgeOnlyInk = 0;
+        for (let ly = 0; ly < bh; ly++) {
+          const aEdge = rgba[(ly * bw + 0) * 4 + 3];
+          const aNext = rgba[(ly * bw + 1) * 4 + 3];
+          if (aEdge >= 48 && aNext < 16) edgeOnlyInk++;
+        }
+        if (edgeOnlyInk >= 2) edgeContaminated = true;
+      }
+      if (!edgeContaminated && i < intervals.length - 1 && rightPad === 0 && intervals[i + 1].x0 - iv.x1 <= 2) {
+        let edgeOnlyInk = 0;
+        for (let ly = 0; ly < bh; ly++) {
+          const aEdge = rgba[(ly * bw + (bw - 1)) * 4 + 3];
+          const aPrev = rgba[(ly * bw + (bw - 2)) * 4 + 3];
+          if (aEdge >= 48 && aPrev < 16) edgeOnlyInk++;
+        }
+        if (edgeOnlyInk >= 2) edgeContaminated = true;
+      }
+    }
+    if (edgeContaminated) continue;
 
     glyphs.push({
       char: ch,
