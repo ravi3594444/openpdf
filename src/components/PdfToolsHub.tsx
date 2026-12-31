@@ -19,6 +19,7 @@ import type { CompressionPreset, ExportDocumentFormat, PdfPageItem } from '../pd
 import { formatBytes } from '../pdf/coordinates';
 import { parsePageRange } from '../pdf/privacyVault';
 import { TOOL_LANDING_SPECS } from '../site/seoCatalog';
+import { EDITORIAL_GUIDE_SPECS } from '../site/editorialGuides';
 import { SITE_ROUTE_PATHS, type NavigableSiteRoute } from '../site/siteRoutes';
 
 interface PdfToolsHubProps {
@@ -421,10 +422,90 @@ export function PdfToolsHub({
           </nav>
         </section>
 
+        <section
+          aria-labelledby="guides-comparisons-heading"
+          className="bg-white border border-[#DCE0E6] rounded-xl p-5 space-y-3.5"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2
+                id="guides-comparisons-heading"
+                className="font-display text-sm font-semibold text-[#111827]"
+              >
+                Guides, Honest Comparisons &amp; Student Playbooks
+              </h2>
+              <p className="text-xs text-[#6B7280] mt-0.5">
+                Compare FolioPDF with Adobe &amp; cloud sites, verify redaction safety, or read the student PDF toolkit.
+              </p>
+            </div>
+            <a
+              href={SITE_ROUTE_PATHS.guides}
+              onClick={(e) => {
+                if (
+                  onNavigateRoute &&
+                  !e.metaKey &&
+                  !e.ctrlKey &&
+                  !e.shiftKey &&
+                  !e.altKey &&
+                  e.button === 0
+                ) {
+                  e.preventDefault();
+                  onNavigateRoute('guides');
+                }
+              }}
+              className="text-xs font-medium text-[#C2410C] hover:underline shrink-0"
+            >
+              All guides
+            </a>
+          </div>
+          <nav aria-label="Guides and comparisons" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+            {EDITORIAL_GUIDE_SPECS.map((guide) => (
+              <a
+                key={guide.slug}
+                href={guide.path}
+                onClick={(e) => {
+                  if (
+                    onNavigateRoute &&
+                    !e.metaKey &&
+                    !e.ctrlKey &&
+                    !e.shiftKey &&
+                    !e.altKey &&
+                    e.button === 0
+                  ) {
+                    e.preventDefault();
+                    onNavigateRoute(guide.slug);
+                  }
+                }}
+                className="group rounded-lg bg-[#F8FAFC] hover:bg-[#FFF7ED] border border-[#E5E7EB] hover:border-[#FDBA74] px-3 py-2.5 flex items-center justify-between gap-2 text-xs font-medium text-[#1F2937]"
+              >
+                <span className="truncate group-hover:text-[#C2410C]">{guide.navLabel}</span>
+                <ArrowRight
+                  className="w-3.5 h-3.5 text-[#9CA3AF] group-hover:text-[#C2410C] shrink-0 transition-transform group-hover:translate-x-0.5"
+                  aria-hidden="true"
+                />
+              </a>
+            ))}
+          </nav>
+        </section>
+
         {(onOpenLegalRoute || onNavigateRoute) && (
           <footer className="border-t border-[#DCE0E6] pt-5 flex flex-wrap items-center justify-between gap-3 text-xs text-[#6B7280]">
             <span>© 2026 FolioPDF · 100% Local Processing</span>
             <nav aria-label="Legal and security links" className="flex flex-wrap items-center gap-4">
+              {onNavigateRoute && (
+                <a
+                  href={SITE_ROUTE_PATHS.guides}
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                      e.preventDefault();
+                      onNavigateRoute('guides');
+                    }
+                  }}
+                  className="hover:text-[#111827] hover:underline focus-visible:outline-2 focus-visible:outline-blue-600 rounded-xs"
+                >
+                  Guides
+                </a>
+              )}
               {(['privacy', 'terms', 'security'] as const).map((route) => {
                 const label =
                   route === 'privacy'
@@ -449,6 +530,9 @@ export function PdfToolsHub({
                   </a>
                 );
               })}
+              <a href="/llms.txt" className="font-mono hover:text-[#111827] hover:underline">
+                llms.txt
+              </a>
             </nav>
           </footer>
         )}

@@ -35,7 +35,14 @@ const SignatureModal = lazy(() =>
 const ToolLandingView = lazy(() =>
   import('./components/ToolLandingView').then((m) => ({ default: m.ToolLandingView }))
 );
+const EditorialGuideView = lazy(() =>
+  import('./components/EditorialGuideView').then((m) => ({ default: m.EditorialGuideView }))
+);
 import { releaseWasmExportWorker } from './wasm/wasmExportClient';
+import {
+  EDITORIAL_GUIDE_BY_SLUG,
+  isEditorialGuideSlug,
+} from './site/editorialGuides';
 import {
   TOOL_LANDING_BY_SLUG,
   buildAbsoluteUrl,
@@ -651,6 +658,7 @@ export default function App() {
         description: meta.description,
         origin: runtimeOrigin,
         toolSpec: isToolLandingSlug(siteRoute) ? TOOL_LANDING_BY_SLUG[siteRoute] : undefined,
+        guideSpec: isEditorialGuideSlug(siteRoute) ? EDITORIAL_GUIDE_BY_SLUG[siteRoute] : undefined,
       });
       let scriptEl = existingJsonLd as HTMLScriptElement | null;
       if (!scriptEl) {
@@ -3491,6 +3499,13 @@ export default function App() {
             onNavigate={navigateToRoute}
             hasOpenDocument={pages.length > 0}
             onWipeSession={() => void handleZeroTraceWipe()}
+          />
+        </Suspense>
+      ) : siteRoute === 'guides' || isEditorialGuideSlug(siteRoute) ? (
+        <Suspense fallback={<div className="flex-1 bg-[#F4F6F9]" />}>
+          <EditorialGuideView
+            guide={siteRoute === 'guides' ? undefined : EDITORIAL_GUIDE_BY_SLUG[siteRoute]}
+            onNavigate={navigateToRoute}
           />
         </Suspense>
       ) : isToolLandingSlug(siteRoute) ? (

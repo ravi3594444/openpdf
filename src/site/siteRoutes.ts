@@ -4,9 +4,15 @@ import {
   type ToolLandingSlug,
   isToolLandingSlug,
 } from './seoCatalog';
+import {
+  EDITORIAL_GUIDE_BY_SLUG,
+  EDITORIAL_GUIDE_SPECS,
+  type EditorialGuideSlug,
+  isEditorialGuideSlug,
+} from './editorialGuides';
 
-export type CoreSiteRoute = 'editor' | 'tools' | 'privacy' | 'terms' | 'security';
-export type SiteRoute = CoreSiteRoute | ToolLandingSlug | 'not-found';
+export type CoreSiteRoute = 'editor' | 'tools' | 'guides' | 'privacy' | 'terms' | 'security';
+export type SiteRoute = CoreSiteRoute | ToolLandingSlug | EditorialGuideSlug | 'not-found';
 export type NavigableSiteRoute = Exclude<SiteRoute, 'not-found'>;
 
 export interface SiteRouteMeta {
@@ -38,6 +44,7 @@ export const MAX_LOCAL_FILE_BYTES = 150 * 1024 * 1024; // 150 MB safe browser RA
 export const SITE_ROUTE_PATHS: Record<NavigableSiteRoute, string> = {
   editor: '/',
   tools: '/tools',
+  guides: '/guides',
   privacy: '/privacy',
   terms: '/terms',
   security: '/security',
@@ -49,12 +56,19 @@ export const SITE_ROUTE_PATHS: Record<NavigableSiteRoute, string> = {
   'fill-pdf-form': '/fill-pdf-form',
   'compress-pdf': '/compress-pdf',
   'merge-pdf': '/merge-pdf',
+  'compare/foliopdf-vs-adobe-smallpdf-ilovepdf': '/compare/foliopdf-vs-adobe-smallpdf-ilovepdf',
+  'guides/is-adobe-acrobat-worth-it': '/guides/is-adobe-acrobat-worth-it',
+  'guides/are-online-pdf-editors-safe': '/guides/are-online-pdf-editors-safe',
+  'guides/how-to-permanently-redact-pdf': '/guides/how-to-permanently-redact-pdf',
+  'guides/student-pdf-toolkit': '/guides/student-pdf-toolkit',
 };
 
 export const ALL_INDEXABLE_ROUTES: NavigableSiteRoute[] = [
   'editor',
   'tools',
+  'guides',
   ...TOOL_LANDING_SPECS.map((s) => s.slug),
+  ...EDITORIAL_GUIDE_SPECS.map((g) => g.slug),
   'privacy',
   'terms',
   'security',
@@ -74,6 +88,13 @@ const CORE_ROUTE_META_MAP: Record<CoreSiteRoute | 'not-found', SiteRouteMeta> = 
     title: 'Local PDF Tools — Merge, Split, Compress & Convert | FolioPDF',
     description:
       'Merge, split, compress, unlock, redact, sign, and convert Word, Excel, or images to PDF 100% offline in browser RAM with zero server uploads.',
+  },
+  guides: {
+    route: 'guides',
+    path: '/guides',
+    title: 'PDF Guides, Comparisons & Documentation — FolioPDF',
+    description:
+      'Honest PDF editor comparisons, Acrobat Pro cost breakdowns, redaction security docs, and free student PDF workflow playbooks from FolioPDF.',
   },
   privacy: {
     route: 'privacy',
@@ -116,6 +137,7 @@ export function parseSiteRoute(pathname: string): SiteRoute {
     return 'editor';
   }
   if (cleaned === '/tools') return 'tools';
+  if (cleaned === '/guides' || cleaned === '/compare' || cleaned === '/docs') return 'guides';
   if (cleaned === '/privacy' || cleaned === '/privacy-policy') return 'privacy';
   if (cleaned === '/terms' || cleaned === '/terms-of-service' || cleaned === '/conditions') {
     return 'terms';
@@ -126,6 +148,9 @@ export function parseSiteRoute(pathname: string): SiteRoute {
   if (isToolLandingSlug(slug)) {
     return slug;
   }
+  if (isEditorialGuideSlug(slug)) {
+    return slug;
+  }
 
   return 'not-found';
 }
@@ -133,6 +158,15 @@ export function parseSiteRoute(pathname: string): SiteRoute {
 export function getSiteRouteMeta(route: SiteRoute): SiteRouteMeta {
   if (isToolLandingSlug(route)) {
     const spec = TOOL_LANDING_BY_SLUG[route];
+    return {
+      route,
+      path: spec.path,
+      title: spec.title,
+      description: spec.description,
+    };
+  }
+  if (isEditorialGuideSlug(route)) {
+    const spec = EDITORIAL_GUIDE_BY_SLUG[route];
     return {
       route,
       path: spec.path,

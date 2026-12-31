@@ -32,7 +32,7 @@ export type WorkspaceView = 'editor' | 'tools';
 interface TopBarProps {
   activeView: WorkspaceView | null;
   onChangeView: (view: WorkspaceView) => void;
-  onNavigateRoute?: (route: 'editor' | 'tools' | 'privacy' | 'terms' | 'security') => void;
+  onNavigateRoute?: (route: 'editor' | 'tools' | 'guides' | 'privacy' | 'terms' | 'security') => void;
   fileName: string;
   onChangeFileName: (name: string) => void;
   currentPageNumber: number;
@@ -130,7 +130,7 @@ export function TopBar({
 
   const handleRouteLink = (
     e: React.MouseEvent<HTMLAnchorElement>,
-    route: 'editor' | 'tools' | 'privacy' | 'terms' | 'security'
+    route: 'editor' | 'tools' | 'guides' | 'privacy' | 'terms' | 'security'
   ) => {
     if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
       e.preventDefault();
@@ -172,6 +172,13 @@ export function TopBar({
             className="hover:text-[#111827] hover:underline underline-offset-4 whitespace-nowrap shrink-0"
           >
             Tools
+          </a>
+          <a
+            href="/guides"
+            onClick={(e) => handleRouteLink(e, 'guides')}
+            className="hover:text-[#111827] hover:underline underline-offset-4 whitespace-nowrap shrink-0"
+          >
+            Guides
           </a>
           <a
             href="/security"

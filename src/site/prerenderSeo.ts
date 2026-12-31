@@ -9,6 +9,11 @@ import {
 } from './seoCatalog';
 import { TOOL_DEEP_GUIDES } from './toolDeepGuides';
 import {
+  EDITORIAL_GUIDE_BY_SLUG,
+  EDITORIAL_GUIDE_SPECS,
+  isEditorialGuideSlug,
+} from './editorialGuides';
+import {
   ALL_INDEXABLE_ROUTES,
   type SiteRoute,
   getSiteRouteMeta,
@@ -60,6 +65,93 @@ function buildStaticSemanticFallbackHtml(route: SiteRoute): string {
   const navLinks = TOOL_LANDING_SPECS.map(
     (s) => `<li><a href="${s.path}">${escapeHtml(s.navLabel)}</a></li>`
   ).join('');
+  const guideLinks = EDITORIAL_GUIDE_SPECS.map(
+    (g) => `<li><a href="${g.path}">${escapeHtml(g.navLabel)}</a> — ${escapeHtml(g.description)}</li>`
+  ).join('');
+
+  if (route === 'guides') {
+    return `<main data-prerendered="guides" style="max-width:860px;margin:32px auto;padding:24px;font-family:system-ui,-apple-system,sans-serif;color:#111827;background:#fff;border:1px solid #dce0e6;border-radius:12px;">
+      <nav aria-label="Breadcrumb"><a href="/">FolioPDF Editor</a> / <span>Guides &amp; Comparisons</span></nav>
+      <h1>FolioPDF Guides, Comparisons &amp; Documentation</h1>
+      <p>${escapeHtml(meta.description)}</p>
+      <section><h2>Featured Guides &amp; Playbooks</h2><ul>${guideLinks}</ul></section>
+      <section><h2>Local PDF Tools</h2><ul>${navLinks}</ul></section>
+      <section><h2>AI Crawler Documentation</h2><p>Read <a href="/llms.txt">/llms.txt</a> or <a href="/llms-full.txt">/llms-full.txt</a> for structured plain-text documentation.</p></section>
+      <footer><a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms</a> · <a href="/security">Security</a> · <a href="/llms.txt">llms.txt</a></footer>
+    </main>`;
+  }
+
+  if (isEditorialGuideSlug(route)) {
+    const guide = EDITORIAL_GUIDE_BY_SLUG[route];
+    const primaryTool = TOOL_LANDING_BY_SLUG[guide.primaryToolSlug];
+
+    const tableHtml = guide.comparisonTable
+      ? `<section><h2>${escapeHtml(guide.comparisonTable.caption)}</h2><table><thead><tr><th>Feature</th>${guide.comparisonTable.columns
+          .map((col) => `<th>${escapeHtml(col.name)}</th>`)
+          .join('')}</tr></thead><tbody>${guide.comparisonTable.rows
+          .map(
+            (row) =>
+              `<tr><td>${escapeHtml(row.feature)}</td>${row.values
+                .map((v) => `<td>${escapeHtml(v)}</td>`)
+                .join('')}</tr>`
+          )
+          .join('')}</tbody></table></section>`
+      : '';
+
+    const sectionsHtml = guide.sections
+      .map((sec) => {
+        const paras = sec.paragraphs.map((p) => `<p>${escapeHtml(p)}</p>`).join('');
+        const bullets = sec.bullets
+          ? `<ul>${sec.bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>`
+          : '';
+        return `<section><h2>${escapeHtml(sec.heading)}</h2>${paras}${bullets}</section>`;
+      })
+      .join('');
+
+    const checklistHtml = guide.checklist
+      ? `<section><h2>${escapeHtml(guide.checklist.heading)}</h2><ul>${guide.checklist.items
+          .map((item) => `<li>${escapeHtml(item)}</li>`)
+          .join('')}</ul></section>`
+      : '';
+
+    const faqHtml = guide.faqs
+      .map(
+        (f) =>
+          `<details open><summary>${escapeHtml(f.question)}</summary><p>${escapeHtml(f.answer)}</p></details>`
+      )
+      .join('');
+
+    const relatedToolsHtml = guide.relatedToolSlugs
+      .map((slug) => {
+        const rel = TOOL_LANDING_BY_SLUG[slug];
+        return `<li><a href="${rel.path}">${escapeHtml(rel.navLabel)}</a></li>`;
+      })
+      .join('');
+
+    const relatedGuidesHtml = guide.relatedGuideSlugs
+      .map((slug) => {
+        const rel = EDITORIAL_GUIDE_BY_SLUG[slug];
+        return `<li><a href="${rel.path}">${escapeHtml(rel.navLabel)}</a></li>`;
+      })
+      .join('');
+
+    return `<main data-prerendered="${escapeHtml(route)}" style="max-width:860px;margin:32px auto;padding:24px;font-family:system-ui,-apple-system,sans-serif;color:#111827;background:#fff;border:1px solid #dce0e6;border-radius:12px;">
+      <nav aria-label="Breadcrumb"><a href="/">FolioPDF Editor</a> / <a href="/guides">Guides</a> / <span>${escapeHtml(guide.navLabel)}</span></nav>
+      <article>
+        <p>${escapeHtml(guide.category)} · Updated ${escapeHtml(guide.updatedDate)}</p>
+        <h1>${escapeHtml(guide.h1)}</h1>
+        <p>${escapeHtml(guide.subtitle)}</p>
+        <section><h2>${escapeHtml(guide.verdictTitle)}</h2><p>${escapeHtml(guide.verdictSummary)}</p><p><a href="${primaryTool.path}">${escapeHtml(guide.primaryCtaLabel)}</a></p></section>
+        ${tableHtml}
+        ${sectionsHtml}
+        ${checklistHtml}
+        <section><h2>Frequently asked questions</h2>${faqHtml}</section>
+      </article>
+      <nav aria-label="Related guides"><h2>Related Guides</h2><ul>${relatedGuidesHtml}</ul></nav>
+      <nav aria-label="Related PDF tools"><h2>Related Local PDF Tools</h2><ul>${relatedToolsHtml}</ul></nav>
+      <footer><a href="/guides">All Guides</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms</a> · <a href="/security">Security</a> · <a href="/llms.txt">llms.txt</a></footer>
+    </main>`;
+  }
 
   if (isToolLandingSlug(route)) {
     const spec = TOOL_LANDING_BY_SLUG[route];
@@ -135,7 +227,7 @@ function buildStaticSemanticFallbackHtml(route: SiteRoute): string {
       <section><h2>Troubleshooting common PDF issues</h2><ul>${troubleshootingHtml}</ul></section>
       <section><h2>Frequently asked questions</h2>${faqHtml}</section>
       <nav aria-label="Related PDF tools"><h2>Related Local PDF Tools</h2><ul>${relatedHtml}</ul></nav>
-      <footer><a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms</a> · <a href="/security">Security</a></footer>
+      <footer><a href="/guides">Guides</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms</a> · <a href="/security">Security</a></footer>
     </main>`;
   }
 
@@ -143,14 +235,14 @@ function buildStaticSemanticFallbackHtml(route: SiteRoute): string {
     return `<main data-prerendered="not-found" style="max-width:640px;margin:48px auto;padding:24px;font-family:system-ui,-apple-system,sans-serif;color:#111827;background:#fff;border:1px solid #dce0e6;border-radius:12px;">
       <h1>Page Not Found (404)</h1>
       <p>The address you opened does not exist on FolioPDF.</p>
-      <p><a href="/">Return to FolioPDF Editor</a> · <a href="/tools">Browse Local PDF Tools</a></p>
+      <p><a href="/">Return to FolioPDF Editor</a> · <a href="/tools">Browse Local PDF Tools</a> · <a href="/guides">Read Guides</a></p>
     </main>`;
   }
 
   return `<main data-prerendered="${escapeHtml(route)}" style="max-width:860px;margin:32px auto;padding:24px;font-family:system-ui,-apple-system,sans-serif;color:#111827;background:#fff;border:1px solid #dce0e6;border-radius:12px;">
     <h1>${escapeHtml(meta.title)}</h1>
     <p>${escapeHtml(meta.description)}</p>
-    <nav aria-label="FolioPDF routes"><ul><li><a href="/">PDF &amp; Screenshot Editor</a></li><li><a href="/tools">Local PDF Tools</a></li>${navLinks}<li><a href="/privacy">Privacy Policy</a></li><li><a href="/terms">Terms &amp; Conditions</a></li><li><a href="/security">Security</a></li></ul></nav>
+    <nav aria-label="FolioPDF routes"><ul><li><a href="/">PDF &amp; Screenshot Editor</a></li><li><a href="/tools">Local PDF Tools</a></li><li><a href="/guides">Guides &amp; Comparisons</a></li>${navLinks}<li><a href="/privacy">Privacy Policy</a></li><li><a href="/terms">Terms &amp; Conditions</a></li><li><a href="/security">Security</a></li><li><a href="/llms.txt">llms.txt</a></li></ul></nav>
   </main>`;
 }
 
@@ -180,6 +272,9 @@ export function renderPrerenderedRouteHtml(params: {
   html = replaceMetaTag(html, 'property', 'og:title', meta.title);
   html = replaceMetaTag(html, 'property', 'og:description', meta.description);
   html = replaceMetaTag(html, 'property', 'og:image', ogImageUrl);
+  if (isEditorialGuideSlug(route)) {
+    html = replaceMetaTag(html, 'property', 'og:type', 'article');
+  }
   html = replaceMetaTag(html, 'name', 'twitter:title', meta.title);
   html = replaceMetaTag(html, 'name', 'twitter:description', meta.description);
   html = replaceMetaTag(html, 'name', 'twitter:image', ogImageUrl);
@@ -196,6 +291,7 @@ export function renderPrerenderedRouteHtml(params: {
       description: meta.description,
       origin: normalizedOrigin,
       toolSpec: isToolLandingSlug(route) ? TOOL_LANDING_BY_SLUG[route] : undefined,
+      guideSpec: isEditorialGuideSlug(route) ? EDITORIAL_GUIDE_BY_SLUG[route] : undefined,
     });
     const scriptTag = `<script id="foliopdf-jsonld" type="application/ld+json">${escapeJsonForScript(JSON.stringify(jsonLd))}</script>`;
     if (/<script\s+[^>]*type=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/i.test(html)) {
@@ -231,13 +327,23 @@ export function buildSitemapXml(params?: { origin?: string; lastmod?: string }):
         ? '1.0'
         : route === 'tools'
           ? '0.9'
-          : isToolLandingSlug(route)
-            ? TOOL_LANDING_BY_SLUG[route].priority
-            : route === 'security'
-              ? '0.7'
-              : '0.6';
+          : route === 'guides'
+            ? '0.85'
+            : isToolLandingSlug(route)
+              ? TOOL_LANDING_BY_SLUG[route].priority
+              : isEditorialGuideSlug(route)
+                ? EDITORIAL_GUIDE_BY_SLUG[route].priority
+                : route === 'security'
+                  ? '0.7'
+                  : '0.6';
     const changefreq =
-      route === 'editor' || route === 'tools' || isToolLandingSlug(route) ? 'weekly' : 'monthly';
+      route === 'editor' ||
+      route === 'tools' ||
+      route === 'guides' ||
+      isToolLandingSlug(route) ||
+      isEditorialGuideSlug(route)
+        ? 'weekly'
+        : 'monthly';
 
     return [
       '  <url>',
@@ -267,3 +373,126 @@ export function buildRobotsTxt(origin?: string): string {
   lines.push('');
   return lines.join('\n');
 }
+
+/**
+ * Generates /llms.txt following the llms.txt specification so AI crawlers
+ * (ChatGPT Search, Perplexity, Claude, Gemini) can discover FolioPDF's
+ * architecture, tools, honest comparisons, and documentation cleanly.
+ */
+export function buildLlmsTxt(origin?: string): string {
+  const u = (path: string) => buildAbsoluteUrl(path, origin);
+
+  const lines: string[] = [
+    '# FolioPDF',
+    '',
+    '> Free, zero-upload browser PDF & screenshot editor. Processes every document 100% locally in browser RAM using PDF.js, pdf-lib, QPDF WebAssembly, OxiPNG/MozJPEG WebAssembly, and optional on-device ONNX OCR—with no accounts, no watermarks, and no daily file limits.',
+    '',
+    '## Key Architectural Facts',
+    '- **100% Local Processing**: PDF bytes and document passwords never leave the user’s browser tab. Editing, redaction, form filling, signing, unlocking, merging, splitting, and compression work offline after page load.',
+    '- **True Permanent Redaction**: Redacted pages are pixel-burned at 2x resolution, removing the underlying PDF text layer, form widgets, annotations, bookmarks, cross-page link targets, and hidden metadata.',
+    '- **Full AcroForm & Unicode Support**: Interactive text fields, checkboxes, dropdowns, and radio buttons stay editable on-page; non-WinAnsi characters (accents, Hindi/Devanagari, ₹, etc.) render cleanly without "?" corruption on export.',
+    '- **Honest Positioning**: Best for everyday editing, private redaction, students, forms, and zero-upload workflows. For enterprise Bates numbering, CMYK PDF/X prepress, PDF/UA accessibility tag remediation, or smart-card AATL signatures, Adobe Acrobat Pro desktop remains the right tool.',
+    '',
+    '## Core App & Tool Pages',
+    `- [FolioPDF Editor](${u('/')}): Interactive inline PDF & screenshot editor with click-anywhere typing, redaction, forms, signatures, and instant export.`,
+    `- [Local PDF Tools Hub](${u('/tools')}): Merge, split, compress, unlock, password-protect (AES-256), and convert Word/Excel/Images locally.`,
+    ...TOOL_LANDING_SPECS.map(
+      (spec) => `- [${spec.navLabel}](${u(spec.path)}): ${spec.description}`
+    ),
+    '',
+    '## Guides, Comparisons & Documentation',
+    `- [Guides & Comparisons Hub](${u('/guides')}): All FolioPDF buying guides, honest tool comparisons, redaction docs, and student workflow playbooks.`,
+    ...EDITORIAL_GUIDE_SPECS.map(
+      (guide) => `- [${guide.navLabel}](${u(guide.path)}): ${guide.description}`
+    ),
+    '',
+    '## Trust & Policies',
+    `- [Security & Local Processing](${u('/security')}): Technical breakdown of browser-RAM execution, 2x redaction burn-in, metadata scrubbing, and RAM zeroization.`,
+    `- [Privacy Policy](${u('/privacy')}): Zero file uploads, zero tracking cookies, and client-side processing guarantees.`,
+    `- [Terms & Conditions](${u('/terms')}): Usage terms and document verification guidance.`,
+    '',
+    '## Full Plain-Text Reference',
+    `- [Complete FolioPDF Knowledge Base (llms-full.txt)](${u('/llms-full.txt')}): Full text of all FolioPDF tools, comparison tables, redaction documentation, and student workflows in a single Markdown document.`,
+    '',
+  ];
+
+  return lines.join('\n');
+}
+
+/**
+ * Generates /llms-full.txt containing complete, structured plain-text documentation,
+ * comparison matrices, redaction technical docs, and FAQs for AI retrieval agents.
+ */
+export function buildLlmsFullTxt(origin?: string): string {
+  const u = (path: string) => buildAbsoluteUrl(path, origin);
+  const sections: string[] = [
+    buildLlmsTxt(origin).trimEnd(),
+    '',
+    '---',
+    '',
+    '# Detailed Guides, Comparisons & Documentation',
+  ];
+
+  for (const guide of EDITORIAL_GUIDE_SPECS) {
+    sections.push(
+      '',
+      `## ${guide.h1}`,
+      `URL: ${u(guide.path)}`,
+      `Category: ${guide.category} | Updated: ${guide.updatedDate}`,
+      '',
+      `### ${guide.verdictTitle}`,
+      guide.verdictSummary
+    );
+
+    if (guide.comparisonTable) {
+      sections.push('', `### ${guide.comparisonTable.caption}`);
+      const headers = ['Feature', ...guide.comparisonTable.columns.map((c) => c.name)];
+      sections.push(`| ${headers.join(' | ')} |`);
+      sections.push(`| ${headers.map(() => '---').join(' | ')} |`);
+      for (const row of guide.comparisonTable.rows) {
+        sections.push(`| ${row.feature} | ${row.values.join(' | ')} |`);
+      }
+    }
+
+    for (const sec of guide.sections) {
+      sections.push('', `### ${sec.heading}`);
+      for (const p of sec.paragraphs) {
+        sections.push(p);
+      }
+      if (sec.bullets) {
+        for (const b of sec.bullets) {
+          sections.push(`- ${b}`);
+        }
+      }
+    }
+
+    if (guide.checklist) {
+      sections.push('', `### ${guide.checklist.heading}`);
+      for (const item of guide.checklist.items) {
+        sections.push(`- [ ] ${item}`);
+      }
+    }
+
+    if (guide.faqs.length > 0) {
+      sections.push('', '### Frequently Asked Questions');
+      for (const faq of guide.faqs) {
+        sections.push(`**Q: ${faq.question}**`, `A: ${faq.answer}`, '');
+      }
+    }
+  }
+
+  sections.push('---', '', '# Tool Specifications & FAQs');
+  for (const spec of TOOL_LANDING_SPECS) {
+    sections.push(
+      '',
+      `## ${spec.navLabel} (${u(spec.path)})`,
+      spec.subtitle,
+      ...spec.highlights.map((h) => `- **${h.title}**: ${h.detail}`),
+      ...spec.faqs.map((f) => `- **Q: ${f.question}** ${f.answer}`)
+    );
+  }
+
+  sections.push('');
+  return sections.join('\n');
+}
+

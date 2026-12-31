@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  DEFAULT_SITE_ORIGIN,
   TOOL_LANDING_BY_SLUG,
   TOOL_LANDING_SPECS,
   buildAbsoluteUrl,
@@ -15,6 +16,13 @@ import {
   parseSiteRoute,
 } from './siteRoutes';
 import {
+  EDITORIAL_GUIDE_BY_SLUG,
+  EDITORIAL_GUIDE_SPECS,
+  isEditorialGuideSlug,
+} from './editorialGuides';
+import {
+  buildLlmsFullTxt,
+  buildLlmsTxt,
   buildRobotsTxt,
   buildSitemapXml,
   renderPrerenderedRouteHtml,
@@ -185,4 +193,86 @@ test('buildSitemapXml and buildRobotsTxt emit all indexable routes with configur
   assert.ok(robots.includes('User-agent: *'));
   assert.ok(robots.includes('Disallow: /404'));
   assert.ok(robots.includes('Sitemap: https://foliopdf.com/sitemap.xml'));
+});
+
+test('all 5 editorial guides and /guides hub parse cleanly, prerender Article + FAQPage JSON-LD, and stay unique', () => {
+  assert.equal(EDITORIAL_GUIDE_SPECS.length, 5);
+  assert.equal(parseSiteRoute('/guides'), 'guides');
+  assert.equal(parseSiteRoute('/compare/'), 'guides');
+  assert.equal(parseSiteRoute('/docs'), 'guides');
+
+  const seenTitles = new Set<string>();
+  for (const guide of EDITORIAL_GUIDE_SPECS) {
+    assert.equal(isEditorialGuideSlug(guide.slug), true);
+    assert.equal(parseSiteRoute(guide.path), guide.slug);
+    assert.equal(SITE_ROUTE_PATHS[guide.slug], guide.path);
+
+    const meta = getSiteRouteMeta(guide.slug);
+    assert.equal(meta.title, guide.title);
+    assert.ok(
+      meta.title.length >= 35 && meta.title.length <= 72,
+      `Guide title out of range (${meta.title.length}) for ${guide.slug}: ${meta.title}`
+    );
+    assert.ok(
+      meta.description.length >= 115 && meta.description.length <= 175,
+      `Guide description out of range (${meta.description.length}) for ${guide.slug}`
+    );
+    assert.ok(guide.faqs.length >= 3, `Expected >= 3 FAQs for ${guide.slug}`);
+    assert.ok(guide.relatedToolSlugs.length >= 3, `Expected >= 3 related tools for ${guide.slug}`);
+    assert.ok(guide.relatedGuideSlugs.length >= 3, `Expected >= 3 related guides for ${guide.slug}`);
+    seenTitles.add(meta.title);
+
+    const ld = buildStructuredDataJsonLd({
+      routePath: guide.path,
+      title: guide.title,
+      description: guide.description,
+      origin: 'https://pdf.example.edu',
+      guideSpec: guide,
+    }) as { '@context': string; '@graph': Array<Record<string, unknown>> };
+    assert.deepEqual(
+      ld['@graph'].map((n) => n['@type']),
+      ['Article', 'BreadcrumbList', 'FAQPage']
+    );
+
+    const html = renderPrerenderedRouteHtml({
+      templateHtml: SAMPLE_TEMPLATE,
+      route: guide.slug,
+      origin: 'https://pdf.example.edu',
+    });
+    assert.ok(html.includes(`<link rel="canonical" href="https://pdf.example.edu${guide.path}" />`));
+    assert.ok(html.includes('<meta property="og:type" content="article" />'));
+    assert.ok(html.includes('"@type":"Article"'));
+    assert.ok(html.includes('"@type":"FAQPage"'));
+    assert.ok(html.includes('<a href="/llms.txt">llms.txt</a>'));
+  }
+
+  assert.equal(seenTitles.size, EDITORIAL_GUIDE_SPECS.length);
+
+  const hubHtml = renderPrerenderedRouteHtml({
+    templateHtml: SAMPLE_TEMPLATE,
+    route: 'guides',
+    origin: 'https://pdf.example.edu',
+  });
+  assert.ok(hubHtml.includes('data-prerendered="guides"'));
+  assert.ok(hubHtml.includes('/compare/foliopdf-vs-adobe-smallpdf-ilovepdf'));
+  assert.ok(hubHtml.includes('/guides/student-pdf-toolkit'));
+});
+
+test('buildLlmsTxt and buildLlmsFullTxt emit structured Markdown with absolute URLs, comparison tables, and honest facts', () => {
+  assert.equal(DEFAULT_SITE_ORIGIN, 'https://fpdf.studyguide.net');
+  const origin = DEFAULT_SITE_ORIGIN;
+  const llms = buildLlmsTxt(origin);
+  assert.ok(llms.startsWith('# FolioPDF\n'));
+  assert.ok(llms.includes(`${origin}/llms-full.txt`));
+  assert.ok(llms.includes(`${origin}/compare/foliopdf-vs-adobe-smallpdf-ilovepdf`));
+  assert.ok(llms.includes(`${origin}/guides/student-pdf-toolkit`));
+  assert.ok(llms.includes(`${origin}/redact-pdf`));
+  assert.ok(llms.includes('Adobe Acrobat Pro'));
+
+  const full = buildLlmsFullTxt(origin);
+  assert.ok(full.length > llms.length + 5000);
+  const compare = EDITORIAL_GUIDE_BY_SLUG['compare/foliopdf-vs-adobe-smallpdf-ilovepdf'];
+  assert.ok(full.includes(`## ${compare.h1}`));
+  assert.ok(full.includes('| Feature | FolioPDF | Adobe Acrobat Pro | Smallpdf (Web) | iLovePDF (Web) |'));
+  assert.ok(full.includes('Student & Exam PDF Toolkit'));
 });

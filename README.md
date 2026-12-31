@@ -27,13 +27,13 @@ npm run lint
 # Run unit & security regression tests
 npx --yes tsx --test src/pdf/*.test.ts src/wasm/*.test.ts src/ai/*.test.ts src/site/*.test.ts
 
-# Production build (set SITE_URL so sitemap.xml and OpenGraph tags use absolute URLs)
-SITE_URL=https://your-domain.com npm run build
+# Production build (defaults to https://fpdf.studyguide.net; override via SITE_URL if needed)
+SITE_URL=https://fpdf.studyguide.net npm run build
 ```
 
 ## Deployment (Cloudflare Pages / Vercel / Netlify)
 
-1. Set the environment variable `SITE_URL=https://your-domain.com` (no trailing slash) in your hosting dashboard so pre-rendered canonical tags, `og:image`, `sitemap.xml`, and `robots.txt` emit absolute URLs.
+1. The build defaults to `https://fpdf.studyguide.net` (or set `SITE_URL` in your hosting dashboard to override) so pre-rendered canonical tags, `og:image`, `sitemap.xml`, `robots.txt`, `llms.txt`, and `llms-full.txt` emit absolute URLs automatically.
 2. Build command: `npm run build`, publish directory: `dist`.
 3. Strict security headers (including a zero-upload `Content-Security-Policy` that restricts outbound fetches strictly to `'self'` and pinned Hugging Face model hosts) are preconfigured in `public/_headers` (Cloudflare Pages / Netlify) and `vercel.json` (Vercel).
 

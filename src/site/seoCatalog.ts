@@ -1,5 +1,6 @@
 import type { EditorTool, InspectorTab } from '../pdf/types';
 import { TOOL_DEEP_GUIDES } from './toolDeepGuides';
+import type { EditorialGuideSpec } from './editorialGuides';
 
 export type ToolLandingSlug =
   | 'redact-pdf'
@@ -652,6 +653,8 @@ export function getToolAllFaqs(spec: ToolLandingSpec): SeoFaqItem[] {
   return [...spec.faqs, ...extra];
 }
 
+export const DEFAULT_SITE_ORIGIN = 'https://fpdf.studyguide.net';
+
 export function getNormalizedSiteOrigin(explicitOrigin?: string): string {
   const raw = (explicitOrigin || '').trim().replace(/\/+$/, '');
   if (/^https?:\/\/[^/\s]+/i.test(raw)) return raw;
@@ -665,7 +668,7 @@ export function buildAbsoluteUrl(path: string, origin?: string): string {
 }
 
 /**
- * Builds valid Schema.org JSON-LD graph (WebApplication + BreadcrumbList + optional FAQPage)
+ * Builds valid Schema.org JSON-LD graph (WebApplication or Article + BreadcrumbList + optional FAQPage)
  * matching Google's visible-content parity requirement for both runtime injection and build-time prerendering.
  */
 export function buildStructuredDataJsonLd(params: {
@@ -674,14 +677,41 @@ export function buildStructuredDataJsonLd(params: {
   description: string;
   origin?: string;
   toolSpec?: ToolLandingSpec;
+  guideSpec?: EditorialGuideSpec;
 }): Record<string, unknown> {
-  const { routePath, title, description, origin, toolSpec } = params;
+  const { routePath, title, description, origin, toolSpec, guideSpec } = params;
   const canonicalUrl = buildAbsoluteUrl(routePath, origin);
   const homeUrl = buildAbsoluteUrl('/', origin);
   const ogImageUrl = buildAbsoluteUrl('/og-card.jpg', origin);
 
-  const graph: Array<Record<string, unknown>> = [
-    {
+  const graph: Array<Record<string, unknown>> = [];
+
+  if (guideSpec) {
+    graph.push({
+      '@type': 'Article',
+      headline: guideSpec.h1,
+      name: guideSpec.title,
+      description,
+      url: canonicalUrl,
+      mainEntityOfPage: canonicalUrl,
+      image: ogImageUrl,
+      dateModified: guideSpec.updatedDate,
+      datePublished: guideSpec.updatedDate,
+      articleSection: guideSpec.category,
+      inLanguage: 'en',
+      author: {
+        '@type': 'Organization',
+        name: 'FolioPDF',
+        url: homeUrl,
+      },
+      publisher: {
+        '@type': 'Organization',
+        name: 'FolioPDF',
+        url: homeUrl,
+      },
+    });
+  } else {
+    graph.push({
       '@type': 'WebApplication',
       name: toolSpec ? `FolioPDF — ${toolSpec.navLabel}` : 'FolioPDF',
       url: canonicalUrl,
@@ -707,8 +737,8 @@ export function buildStructuredDataJsonLd(params: {
             'Local screenshot OCR text editing',
             'Zero cloud uploads and instant RAM wipe',
           ],
-    },
-  ];
+    });
+  }
 
   if (routePath !== '/') {
     const items: Array<Record<string, unknown>> = [
@@ -730,6 +760,19 @@ export function buildStructuredDataJsonLd(params: {
         '@type': 'ListItem',
         position: 3,
         name: toolSpec.navLabel,
+        item: canonicalUrl,
+      });
+    } else if (guideSpec) {
+      items.push({
+        '@type': 'ListItem',
+        position: 2,
+        name: 'Guides & Comparisons',
+        item: buildAbsoluteUrl('/guides', origin),
+      });
+      items.push({
+        '@type': 'ListItem',
+        position: 3,
+        name: guideSpec.navLabel,
         item: canonicalUrl,
       });
     } else {
@@ -761,6 +804,18 @@ export function buildStructuredDataJsonLd(params: {
         })),
       });
     }
+  } else if (guideSpec && guideSpec.faqs.length > 0) {
+    graph.push({
+      '@type': 'FAQPage',
+      mainEntity: guideSpec.faqs.map((faq) => ({
+        '@type': 'Question',
+        name: faq.question,
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: faq.answer,
+        },
+      })),
+    });
   }
 
   return {

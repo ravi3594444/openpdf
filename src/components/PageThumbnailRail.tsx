@@ -213,7 +213,7 @@ interface PageThumbnailRailProps {
   onInsertBlankPage: () => void;
   onMergePdf: () => void;
   onOpenToolsHub: () => void;
-  onOpenLegalRoute?: (route: 'privacy' | 'terms' | 'security') => void;
+  onOpenLegalRoute?: (route: 'guides' | 'privacy' | 'terms' | 'security') => void;
   onCloseMobile?: () => void;
 }
 
@@ -389,6 +389,24 @@ export const PageThumbnailRail = memo(function PageThumbnailRail({
               aria-label="Legal and security pages"
               className="pt-1 flex items-center justify-center gap-2 text-[11px] text-[#6B7280]"
             >
+              <a
+                href="/guides"
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                    e.preventDefault();
+                    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                      onCloseMobile?.();
+                    }
+                    onOpenLegalRoute('guides');
+                  }
+                }}
+                className="hover:text-[#111827] hover:underline focus-visible:outline-2 focus-visible:outline-blue-600 rounded-xs"
+              >
+                Guides
+              </a>
+              <span aria-hidden="true" className="text-[#CBD5E1]">
+                ·
+              </span>
               <a
                 href="/privacy"
                 onClick={(e) => {

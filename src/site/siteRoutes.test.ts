@@ -13,6 +13,13 @@ test('parseSiteRoute resolves all known routes and routes unknown paths to not-f
   assert.equal(parseSiteRoute(''), 'editor');
   assert.equal(parseSiteRoute('/index.html'), 'editor');
   assert.equal(parseSiteRoute('/tools/'), 'tools');
+  assert.equal(parseSiteRoute('/guides'), 'guides');
+  assert.equal(parseSiteRoute('/guides/'), 'guides');
+  assert.equal(
+    parseSiteRoute('/compare/foliopdf-vs-adobe-smallpdf-ilovepdf'),
+    'compare/foliopdf-vs-adobe-smallpdf-ilovepdf'
+  );
+  assert.equal(parseSiteRoute('/guides/student-pdf-toolkit'), 'guides/student-pdf-toolkit');
   assert.equal(parseSiteRoute('/privacy'), 'privacy');
   assert.equal(parseSiteRoute('/privacy-policy/'), 'privacy');
   assert.equal(parseSiteRoute('/terms'), 'terms');
@@ -24,7 +31,7 @@ test('parseSiteRoute resolves all known routes and routes unknown paths to not-f
 });
 
 test('getSiteRouteMeta provides distinct non-empty titles and descriptions for every route', () => {
-  const routes = ['editor', 'tools', 'privacy', 'terms', 'security', 'not-found'] as const;
+  const routes = ['editor', 'tools', 'guides', 'privacy', 'terms', 'security', 'not-found'] as const;
   const titles = new Set<string>();
   for (const r of routes) {
     const meta = getSiteRouteMeta(r);

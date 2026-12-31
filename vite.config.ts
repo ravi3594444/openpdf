@@ -4,10 +4,13 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 import {
+  buildLlmsFullTxt,
+  buildLlmsTxt,
   buildRobotsTxt,
   buildSitemapXml,
   renderPrerenderedRouteHtml,
 } from './src/site/prerenderSeo';
+import {DEFAULT_SITE_ORIGIN} from './src/site/seoCatalog';
 import {ALL_INDEXABLE_ROUTES, SITE_ROUTE_PATHS} from './src/site/siteRoutes';
 
 export default defineConfig(() => {
@@ -53,13 +56,8 @@ export default defineConfig(() => {
             process.env.CF_PAGES_URL ||
             vercelProdUrl ||
             process.env.URL ||
-            ''
+            DEFAULT_SITE_ORIGIN
           ).trim();
-          if (!siteOrigin) {
-            console.warn(
-              '[FolioPDF] SITE_URL is not set — sitemap.xml, canonical tags, and og:image URLs will be relative. Set SITE_URL=https://your-domain.com in your hosting build environment before launch.'
-            );
-          }
 
           for (const route of ALL_INDEXABLE_ROUTES) {
             const renderedHtml = renderPrerenderedRouteHtml({
@@ -93,6 +91,39 @@ export default defineConfig(() => {
             buildRobotsTxt(siteOrigin),
             'utf-8'
           );
+          fs.writeFileSync(
+            path.join(distDir, 'llms.txt'),
+            buildLlmsTxt(siteOrigin),
+            'utf-8'
+          );
+          fs.writeFileSync(
+            path.join(distDir, 'llms-full.txt'),
+            buildLlmsFullTxt(siteOrigin),
+            'utf-8'
+          );
+        },
+      },
+      {
+        name: 'serve-llms-txt-dev',
+        configureServer(server) {
+          server.middlewares.use((req, res, next) => {
+            const rawPath = (req.url || '').split('?')[0];
+            if (rawPath !== '/llms.txt' && rawPath !== '/llms-full.txt') {
+              return next();
+            }
+            const origin = (
+              process.env.SITE_URL ||
+              process.env.VITE_SITE_URL ||
+              DEFAULT_SITE_ORIGIN
+            ).trim();
+            const body =
+              rawPath === '/llms.txt'
+                ? buildLlmsTxt(origin)
+                : buildLlmsFullTxt(origin);
+            res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache');
+            res.end(body);
+          });
         },
       },
       {

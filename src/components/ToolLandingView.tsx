@@ -450,6 +450,13 @@ export function ToolLandingView({
           <span>© 2026 FolioPDF · 100% Local Processing</span>
           <nav aria-label="Legal and security links" className="flex flex-wrap items-center gap-4">
             <a
+              href={SITE_ROUTE_PATHS.guides}
+              onClick={(e) => handleSpaLinkClick(e, 'guides', onNavigate)}
+              className="hover:text-[#111827] hover:underline"
+            >
+              Guides
+            </a>
+            <a
               href={SITE_ROUTE_PATHS.privacy}
               onClick={(e) => handleSpaLinkClick(e, 'privacy', onNavigate)}
               className="hover:text-[#111827] hover:underline"
