@@ -100,7 +100,8 @@ interface PdfCanvasStageProps {
     percent: number;
     rect?: NormalizedRect;
   } | null;
-  onOpenLegalRoute?: (route: 'privacy' | 'terms' | 'security') => void;
+  wasSessionWiped?: boolean;
+  onOpenLegalRoute?: (route: 'tools' | 'guides' | 'privacy' | 'terms' | 'security') => void;
 }
 
 export const PdfCanvasStage = memo(function PdfCanvasStage({
@@ -151,6 +152,7 @@ export const PdfCanvasStage = memo(function PdfCanvasStage({
   onCancelCrop,
   onRunLocalOcr,
   aiTask,
+  wasSessionWiped = false,
   onOpenLegalRoute,
 }: PdfCanvasStageProps) {
   const [isFileDragging, setIsFileDragging] = useState(false);
@@ -387,82 +389,96 @@ export const PdfCanvasStage = memo(function PdfCanvasStage({
       )}
 
       {pages.length === 0 ? (
-        <div className="min-h-full flex items-center justify-center">
-        <div className="max-w-md w-full bg-white border border-[#DCE0E6] rounded-xl p-6 text-center shadow-sm space-y-4">
-          <div className="space-y-1">
-            <p className="font-display text-base font-semibold text-[#111827]">
-              Workspace Cleared — Zero Local Trace
+        <div className="min-h-full flex items-center justify-center px-3 py-8">
+          <div
+            data-testid="empty-workspace-start"
+            className="max-w-xl w-full bg-white border-2 border-dashed border-[#CBD5E1] hover:border-[#EA580C]/60 rounded-2xl p-7 sm:p-10 text-center shadow-xs transition-colors space-y-5"
+          >
+            <div className="mx-auto w-11 h-11 rounded-xl bg-[#FFF7ED] border border-[#FED7AA] flex items-center justify-center">
+              <Upload className="w-5 h-5 text-[#EA580C]" aria-hidden="true" />
+            </div>
+
+            <div className="space-y-1.5">
+              <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-[#111827]">
+                {wasSessionWiped
+                  ? 'Workspace Cleared — Zero Local Trace'
+                  : 'Edit PDFs, Forms & Screenshots Locally'}
+              </h1>
+              <p className="text-xs sm:text-sm text-[#4B5563] leading-relaxed max-w-md mx-auto">
+                {wasSessionWiped
+                  ? 'Document memory buffers and browser session storage have been wiped. Drop any PDF, Office file, or screenshot here to start fresh.'
+                  : 'Drop a PDF, Word (.docx), Excel (.xlsx), or screenshot here — or paste an image with Ctrl+V. Every file stays 100% in browser RAM with zero uploads and no watermarks.'}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+              <button
+                type="button"
+                data-testid="start-open-document-btn"
+                onClick={onOpenPdfClick}
+                className="studio-btn-primary h-10 px-5 rounded-lg text-xs sm:text-[13px] font-semibold"
+              >
+                Open Document
+              </button>
+              <button
+                type="button"
+                data-testid="start-new-blank-btn"
+                onClick={onNewBlankClick}
+                className="studio-btn h-10 px-4 rounded-lg text-xs sm:text-[13px] font-medium"
+              >
+                New Blank PDF
+              </button>
+              <button
+                type="button"
+                data-testid="start-images-to-pdf-btn"
+                onClick={onImagesToPdfClick}
+                className="studio-btn h-10 px-4 rounded-lg text-xs sm:text-[13px] font-medium"
+              >
+                Images → PDF
+              </button>
+            </div>
+
+            <p className="text-[11px] text-[#6B7280]">
+              Supports PDF, DOCX, XLSX, CSV, Markdown, HTML, TXT, PNG, JPG &amp; WebP · Up to 150 MB locally
             </p>
-            <p className="text-xs text-[#4B5563] leading-relaxed">
-              Document memory buffers and browser storage have been wiped. Drop a PDF, Word, Excel,
-              CSV, Markdown, HTML, TXT, or image file here to work 100% offline.
-            </p>
+
+            {onOpenLegalRoute && (
+              <nav
+                aria-label="Tools, guides, and trust pages"
+                className="pt-4 border-t border-[#E5E7EB] flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-xs text-[#6B7280]"
+              >
+                {(
+                  [
+                    { route: 'tools', href: '/tools', label: 'Tools' },
+                    { route: 'guides', href: '/guides', label: 'Guides & Comparisons' },
+                    { route: 'security', href: '/security', label: 'Security' },
+                    { route: 'privacy', href: '/privacy', label: 'Privacy' },
+                    { route: 'terms', href: '/terms', label: 'Terms' },
+                  ] as const
+                ).map((item, idx) => (
+                  <span key={item.route} className="inline-flex items-center gap-3">
+                    {idx > 0 && (
+                      <span aria-hidden="true" className="text-[#CBD5E1]">
+                        ·
+                      </span>
+                    )}
+                    <a
+                      href={item.href}
+                      onClick={(e) => {
+                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                          e.preventDefault();
+                          onOpenLegalRoute(item.route);
+                        }
+                      }}
+                      className="hover:text-[#111827] hover:underline rounded-xs"
+                    >
+                      {item.label}
+                    </a>
+                  </span>
+                ))}
+              </nav>
+            )}
           </div>
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            <button
-              type="button"
-              onClick={onOpenPdfClick}
-              className="studio-btn-primary h-8 px-3.5 rounded-md text-xs font-semibold"
-            >
-              Open Document
-            </button>
-            <button
-              type="button"
-              onClick={onNewBlankClick}
-              className="studio-btn h-8 px-3 rounded-md text-xs font-medium"
-            >
-              New Blank PDF
-            </button>
-            <button
-              type="button"
-              onClick={onImagesToPdfClick}
-              className="studio-btn h-8 px-3 rounded-md text-xs font-medium"
-            >
-              Images → PDF
-            </button>
-            <button
-              type="button"
-              onClick={onLoadSampleClick}
-              className="studio-btn h-8 px-3 rounded-md text-xs font-medium"
-            >
-              Load Sample
-            </button>
-          </div>
-          {onOpenLegalRoute && (
-            <nav
-              aria-label="Legal and security links"
-              className="pt-3 border-t border-[#E5E7EB] flex flex-wrap items-center justify-center gap-3 text-[11px] text-[#6B7280]"
-            >
-              <button
-                type="button"
-                onClick={() => onOpenLegalRoute('privacy')}
-                className="hover:text-[#111827] hover:underline focus-visible:outline-2 focus-visible:outline-blue-600 rounded-xs"
-              >
-                Privacy Policy
-              </button>
-              <span aria-hidden="true" className="text-[#CBD5E1]">
-                ·
-              </span>
-              <button
-                type="button"
-                onClick={() => onOpenLegalRoute('terms')}
-                className="hover:text-[#111827] hover:underline focus-visible:outline-2 focus-visible:outline-blue-600 rounded-xs"
-              >
-                Terms &amp; Conditions
-              </button>
-              <span aria-hidden="true" className="text-[#CBD5E1]">
-                ·
-              </span>
-              <button
-                type="button"
-                onClick={() => onOpenLegalRoute('security')}
-                className="hover:text-[#111827] hover:underline focus-visible:outline-2 focus-visible:outline-blue-600 rounded-xs"
-              >
-                Security
-              </button>
-            </nav>
-          )}
-        </div>
         </div>
       ) : (
         <div

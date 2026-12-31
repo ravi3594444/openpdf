@@ -214,7 +214,7 @@ export function TopBar({
     <header className="relative h-[44px] sm:h-[50px] bg-white border-b border-[#DCE0E6] px-2.5 sm:px-4 flex items-center justify-between gap-1.5 sm:gap-3 shrink-0 z-[45]">
       {/* Zone 1: Brand + Editor/Tools Mode Switch + Filename */}
       <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
-        {activeView === 'editor' && (
+        {activeView === 'editor' && totalPages > 0 && (
           <button
             type="button"
             onClick={onToggleLeftRail}
@@ -272,7 +272,17 @@ export function TopBar({
           </a>
         </nav>
 
-        {activeView === 'editor' && (
+        {activeView === 'editor' && totalPages === 0 && (
+          <a
+            href="/guides"
+            onClick={(e) => handleRouteLink(e, 'guides')}
+            className="hidden sm:inline-flex text-xs font-medium text-[#4B5563] hover:text-[#111827] hover:underline underline-offset-4 px-1.5 whitespace-nowrap shrink-0"
+          >
+            Guides
+          </a>
+        )}
+
+        {activeView === 'editor' && totalPages > 0 && (
           <>
             <input
               type="text"
@@ -283,14 +293,14 @@ export function TopBar({
             />
 
             <span className="hidden xl:inline font-mono text-[11px] text-[#6B7280] tabular-nums whitespace-nowrap shrink-0">
-              {totalPages === 0 ? 'No pages' : `Page ${currentPageNumber} of ${totalPages}`}
+              {`Page ${currentPageNumber} of ${totalPages}`}
             </span>
           </>
         )}
       </div>
 
-      {/* Zone 2: Undo/Redo & Desktop Zoom (Editor View Only) */}
-      {activeView === 'editor' && (
+      {/* Zone 2: Undo/Redo & Desktop Zoom (Editor View Only when document loaded) */}
+      {activeView === 'editor' && totalPages > 0 && (
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <div className="inline-flex items-center rounded-md border border-[#D5D9E0] bg-white overflow-hidden">
             <button
@@ -379,25 +389,35 @@ export function TopBar({
               onClick={onOpenFileClick}
               title="Open PDF, Word (.docx), Excel (.xlsx/.csv), Markdown, HTML, RTF, TXT, or Images"
               aria-label="Open local document"
-              className="studio-btn hidden sm:inline-flex h-8 px-2.5 rounded-md items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0"
+              className={`${
+                totalPages === 0 ? 'studio-btn-primary inline-flex' : 'studio-btn hidden sm:inline-flex'
+              } h-8 px-2.5 sm:px-3 rounded-md items-center gap-1.5 text-xs ${
+                totalPages === 0 ? 'font-semibold' : 'font-medium'
+              } whitespace-nowrap shrink-0`}
             >
-              <FolderOpen className="w-3.5 h-3.5 text-[#4B5563]" aria-hidden="true" />
+              <FolderOpen
+                className={`w-3.5 h-3.5 ${totalPages === 0 ? '' : 'text-[#4B5563]'}`}
+                aria-hidden="true"
+              />
               <span>Open</span>
             </button>
 
-            <button
-              type="button"
-              onClick={onWipeSession}
-              title="Zero-Trace Wipe: overwrite PDF buffers in RAM & clear session data (keeps cached local OCR models)"
-              aria-label="Zero-trace wipe session and document RAM"
-              className="studio-btn hidden lg:inline-flex h-8 px-2.5 rounded-md items-center gap-1.5 text-xs font-medium text-[#991B1B] whitespace-nowrap shrink-0"
-            >
-              <ShieldOff className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Wipe</span>
-            </button>
+            {totalPages > 0 && (
+              <button
+                type="button"
+                onClick={onWipeSession}
+                title="Zero-Trace Wipe: overwrite PDF buffers in RAM & clear session data (keeps cached local OCR models)"
+                aria-label="Zero-trace wipe session and document RAM"
+                className="studio-btn hidden lg:inline-flex h-8 px-2.5 rounded-md items-center gap-1.5 text-xs font-medium text-[#991B1B] whitespace-nowrap shrink-0"
+              >
+                <ShieldOff className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Wipe</span>
+              </button>
+            )}
           </>
         )}
 
+        {totalPages > 0 && (
         <div ref={exportMenuRef} className="relative shrink-0">
           <button
             type="button"
@@ -631,8 +651,9 @@ export function TopBar({
                 </div>
               )}
             </div>
+        )}
 
-        {activeView === 'editor' && (
+        {activeView === 'editor' && totalPages > 0 && (
           <button
             type="button"
             onClick={onToggleRightInspector}

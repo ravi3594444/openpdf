@@ -486,7 +486,8 @@ async function compositeVisiblePageLayersToCanvas(params: {
 }
 
 export default function App() {
-  const [fileName, setFileName] = useState('Northwind-Agreement-2026.pdf');
+  const [fileName, setFileName] = useState('');
+  const [wasSessionWiped, setWasSessionWiped] = useState(false);
   const [sourceFiles, setSourceFiles] = useState<Record<string, Uint8Array>>({});
   const [pages, setPages] = useState<PdfPageItem[]>([]);
   const [annotations, setAnnotations] = useState<PdfAnnotation[]>([]);
@@ -933,7 +934,8 @@ export default function App() {
       setSavedSignatures([]);
       setActiveSignatureId(null);
       setLastExportedBytes(null);
-      setFileName('untitled.pdf');
+      setFileName('');
+      setWasSessionWiped(true);
       setSourceDocumentFormat('pdf');
       clipboardAnnotationRef.current = null;
       autoOcrAttemptedPageIdsRef.current.clear();
@@ -1086,6 +1088,7 @@ export default function App() {
           }
           setFormValues(initValues);
           setLastExportedBytes(null);
+          setWasSessionWiped(false);
           setFileName(nextName);
           setActivePageId(newPages[0]?.id ?? null);
           setSelectedAnnotationId(null);
@@ -1102,6 +1105,12 @@ export default function App() {
           isAutoZoomRef.current = true;
           const first = newPages[0];
           const vw = typeof window !== 'undefined' ? window.innerWidth : 0;
+          if (vw > 0 && vw < 1120) {
+            setShowRightInspector(false);
+          }
+          if (vw > 0 && vw < 900) {
+            setShowLeftRail(false);
+          }
           const containerW = stageContainerRef.current?.clientWidth || vw;
           if (first && containerW >= 220 && vw >= 240) {
             setZoom(
@@ -1232,21 +1241,6 @@ export default function App() {
     setSourceDocumentFormat('pdf');
     await loadPdfDocumentBytes(bytes, 'Northwind-Agreement-2026.pdf', 'replace');
   }, [loadPdfDocumentBytes]);
-
-  // Boot with realistic 3-page sample contract PDF so every tool works immediately
-  useEffect(() => {
-    let cancelled = false;
-    void createSampleContractPdf().then((bytes) => {
-      if (!cancelled) {
-        setSourceDocumentFormat('pdf');
-        void loadPdfDocumentBytes(bytes, 'Northwind-Agreement-2026.pdf', 'replace');
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const activePage = useMemo(
     () => pages.find((p) => p.id === activePageId) ?? pages[0] ?? null,
@@ -2569,7 +2563,7 @@ export default function App() {
     }
     if (spec.targetInspectorTab) {
       setInspectorTab(spec.targetInspectorTab);
-      if (typeof window !== 'undefined' && window.innerWidth >= 768) {
+      if (typeof window !== 'undefined' && window.innerWidth >= 1120) {
         setShowRightInspector(true);
       }
     }
@@ -3547,6 +3541,7 @@ export default function App() {
         </Suspense>
       ) : (
         <>
+          {pages.length > 0 && (
           <ToolRibbon
             activeTool={activeTool}
             onSelectTool={handleSelectTool}
@@ -3613,9 +3608,10 @@ export default function App() {
             groupParagraphs={groupParagraphs}
             onChangeGroupParagraphs={setGroupParagraphs}
           />
+          )}
 
           <div className="flex-1 min-h-0 flex relative overflow-hidden z-0 isolate">
-            {showLeftRail && (
+            {pages.length > 0 && showLeftRail && (
               <PageThumbnailRail
                 pages={pages}
                 activePageId={activePage?.id ?? null}
@@ -3682,10 +3678,11 @@ export default function App() {
               onCancelCrop={handleExitTool}
               onRunLocalOcr={handleRunLocalOcrProp}
               aiTask={aiTask}
+              wasSessionWiped={wasSessionWiped}
               onOpenLegalRoute={navigateToRoute}
             />
 
-            {showRightInspector && (
+            {pages.length > 0 && showRightInspector && (
               <InspectorPanel
                 activeTab={inspectorTab}
                 onChangeTab={setInspectorTab}
@@ -3779,6 +3776,7 @@ export default function App() {
             )}
           </div>
 
+          {pages.length > 0 && (
           <MobileBottomDock
             activeTool={activeTool}
             onSelectTool={handleSelectTool}
@@ -3837,6 +3835,7 @@ export default function App() {
             onOpenPdfClick={() => openFileInputRef.current?.click()}
             onWipeSession={() => void handleZeroTraceWipe()}
           />
+          )}
         </>
       )}
 
