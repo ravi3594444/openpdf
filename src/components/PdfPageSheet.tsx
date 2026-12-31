@@ -83,6 +83,14 @@ import {
   computeDragTranslatePx,
   shouldDebounceZoomRerender,
 } from '../pdf/smoothInteraction';
+import {
+  computeCaretIndexFromClick,
+  computeCaretXNormFromIndex,
+  computeColumnReflowPlan,
+  findNextEditableBlockTarget,
+  getCaretVisualLineEdge,
+  type EditableFlowBlock,
+} from '../pdf/notepadFlowEngine';
 import type { ToolStyleState } from './ToolRibbon';
 
 export interface PdfPageSheetProps {
@@ -104,6 +112,14 @@ export interface PdfPageSheetProps {
   onSelectAnnotation: (id: string | null) => void;
   onAddAnnotation: (ann: PdfAnnotation) => void;
   onUpdateAnnotation: (id: string, patch: Partial<PdfAnnotation>, commitHistory?: boolean) => void;
+  onApplyAnnotationBatch?: (
+    mutation: {
+      add?: PdfAnnotation[];
+      update?: Array<{ id: string; patch: Partial<PdfAnnotation> }>;
+      removeIds?: string[];
+    },
+    commitHistory?: boolean
+  ) => void;
   onDuplicateAnnotation: (id: string) => void;
   onDeleteAnnotation: (id: string) => void;
   activeSignature: SavedSignature | null;
@@ -215,6 +231,7 @@ export const PdfPageSheet = memo(function PdfPageSheet({
   onSelectAnnotation,
   onAddAnnotation,
   onUpdateAnnotation,
+  onApplyAnnotationBatch,
   onDuplicateAnnotation,
   onDeleteAnnotation,
   activeSignature,
@@ -276,6 +293,20 @@ export const PdfPageSheet = memo(function PdfPageSheet({
   const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
   const [snapHoverElement, setSnapHoverElement] = useState<SnappedElementResult | null>(null);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const [localDraft, setLocalDraft] = useState<{
+    id: string;
+    text: string;
+    rect: NormalizedRect;
+  } | null>(null);
+  const localDraftRef = useRef<{
+    id: string;
+    text: string;
+    rect: NormalizedRect;
+  } | null>(null);
+  const draftFlushTimerRef = useRef<number | null>(null);
+  const pendingCaretRef = useRef<{ id: string; index: number } | null>(null);
+  const activeTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const historyCommittedForEditRef = useRef<string | null>(null);
   const annotationsRef = useRef<PdfAnnotation[]>(annotations);
   const recompositeSeqRef = useRef<Map<string, number>>(new Map());
   const nativeImagePxPerPtRef = useRef<number | undefined>(undefined);
@@ -605,15 +636,225 @@ export const PdfPageSheet = memo(function PdfPageSheet({
     };
   };
 
+  // Apply exact clicked or arrow-navigated caret offset on frame 1 when entering inline edit
+  useEffect(() => {
+    if (!editingTextId) {
+      historyCommittedForEditRef.current = null;
+      return;
+    }
+    const el = activeTextareaRef.current;
+    if (!el) return;
+    const pending = pendingCaretRef.current;
+    if (pending && pending.id === editingTextId) {
+      pendingCaretRef.current = null;
+      const clamped = Math.max(0, Math.min(el.value.length, pending.index));
+      el.focus();
+      try {
+        el.setSelectionRange(clamped, clamped);
+      } catch {
+        // Ignore non-selectable input edge cases
+      }
+    }
+  }, [editingTextId]);
+
+  useEffect(() => {
+    return () => {
+      if (draftFlushTimerRef.current !== null) {
+        window.clearTimeout(draftFlushTimerRef.current);
+        draftFlushTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const buildReflowPromotedAnnotation = (
+    run: ExtractedTextRun,
+    targetY: number,
+    reflowedByAnnotationId: string
+  ): PdfAnnotation => {
+    const isOcrRun = run.id.startsWith('ocr-run-');
+    const pageStyleProfile = isOcrRun
+      ? getOrBuildPageStyleProfile({ canvas: canvasRef.current, runs: textRuns })
+      : undefined;
+    const matched = analyzeCanvasTextRunForEdit({
+      canvas: canvasRef.current,
+      run,
+      allRuns: textRuns,
+      pageWidthPt: displayDims.width,
+      pageHeightPt: displayDims.height,
+      nativeImagePxPerPt: nativeImagePxPerPtRef.current,
+      pageStyleProfile,
+    });
+    return {
+      id: `ann-reflow-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      pageId: page.id,
+      kind: 'edit-text',
+      rect: { ...matched.rect, y: targetY },
+      text: run.text,
+      originalText: run.text,
+      fontSize: matched.fontSize,
+      fontFamily: matched.fontFamily,
+      fontWeight: matched.fontWeight,
+      fontWeightNumeric: matched.fontWeightNumeric,
+      fontStyle: matched.fontStyle,
+      letterSpacingEm: matched.letterSpacingEm,
+      fontScaleX: matched.fontScaleX,
+      matchedFontCss: matched.matchedFontCss,
+      matchedFontLabel: matched.matchedFontLabel,
+      matchedFontConfidence: matched.matchedFontConfidence,
+      matchedFontAlternatives: matched.matchedFontAlternatives,
+      color: matched.color,
+      originalColor: matched.color,
+      backgroundColor: matched.backgroundColor,
+      backdropDataUrl: matched.backdropDataUrl,
+      isOcrEdit: matched.isOcrEdit,
+      textAlign: matched.textAlign,
+      enclosingContainerNorm: matched.enclosingContainerNorm,
+      needsMiganBackdrop: matched.needsMiganBackdrop,
+      originRect: matched.originRect,
+      reflowedByAnnotationId,
+      sourceCropDataUrl: matched.sourceCropDataUrl,
+      deblendedSourceDataUrl: matched.deblendedSourceDataUrl,
+      ocrInkGeometry: matched.ocrInkGeometry,
+      nativeTextGeometry: matched.nativeTextGeometry,
+    };
+  };
+
+  const flushLocalDraftNow = (opts?: {
+    commitHistory?: boolean;
+    recompositeOcr?: boolean;
+    clearDraft?: boolean;
+  }) => {
+    if (draftFlushTimerRef.current !== null) {
+      window.clearTimeout(draftFlushTimerRef.current);
+      draftFlushTimerRef.current = null;
+    }
+    const draft = localDraftRef.current;
+    if (!draft) return;
+
+    const latest = annotationsRef.current.find((a) => a.id === draft.id);
+    if (opts?.clearDraft) {
+      localDraftRef.current = null;
+      setLocalDraft(null);
+    }
+    if (!latest) return;
+
+    const textChanged = (latest.text ?? '') !== draft.text;
+    const rectChanged =
+      Math.abs(draft.rect.x - latest.rect.x) > 0.001 ||
+      Math.abs(draft.rect.y - latest.rect.y) > 0.001 ||
+      Math.abs(draft.rect.w - latest.rect.w) > 0.002 ||
+      Math.abs(draft.rect.h - latest.rect.h) > 0.002;
+
+    const shouldCommitHistory =
+      Boolean(opts?.commitHistory) && historyCommittedForEditRef.current !== draft.id;
+    if (shouldCommitHistory && (textChanged || rectChanged)) {
+      historyCommittedForEditRef.current = draft.id;
+    }
+
+    // Level 2 Smart Same-Column Paragraph Reflow:
+    // Smoothly push plain body siblings downward when a paragraph grows taller,
+    // and reversibly pull them back when lines are deleted (stopping at tables & footers).
+    let reflowUpdates: Array<{ id: string; patch: Partial<PdfAnnotation> }> = [];
+    let reflowAdds: PdfAnnotation[] = [];
+    let reflowRemoveIds: string[] = [];
+
+    if (
+      latest.kind === 'edit-text' &&
+      !latest.isOcrEdit &&
+      latest.originRect &&
+      onApplyAnnotationBatch &&
+      (rectChanged || textChanged)
+    ) {
+      const reflowPlan = computeColumnReflowPlan({
+        sourceId: latest.id,
+        sourceOriginRect: latest.originRect,
+        sourceNextRect: draft.rect,
+        pageAnnotations: annotationsRef.current,
+        pageTextRuns: editableRuns,
+      });
+      reflowUpdates = reflowPlan.updates;
+      reflowRemoveIds = reflowPlan.removeIds;
+      if (reflowPlan.promoteRuns.length > 0) {
+        reflowAdds = reflowPlan.promoteRuns.map((entry) =>
+          buildReflowPromotedAnnotation(
+            entry.run,
+            entry.targetY,
+            entry.reflowedByAnnotationId
+          )
+        );
+      }
+    }
+
+    const patch: Partial<PdfAnnotation> = rectChanged
+      ? { text: draft.text, rect: draft.rect }
+      : { text: draft.text };
+
+    if (
+      onApplyAnnotationBatch &&
+      (reflowUpdates.length > 0 || reflowAdds.length > 0 || reflowRemoveIds.length > 0)
+    ) {
+      onApplyAnnotationBatch(
+        {
+          update: [{ id: draft.id, patch }, ...reflowUpdates],
+          add: reflowAdds,
+          removeIds: reflowRemoveIds,
+        },
+        shouldCommitHistory
+      );
+      if (opts?.recompositeOcr && latest.isOcrEdit) {
+        updateAnnotationWithOcrRecomposite(
+          { ...latest, ...patch },
+          { text: draft.text },
+          false,
+          true
+        );
+      }
+    } else if (textChanged || rectChanged || opts?.recompositeOcr) {
+      if (opts?.recompositeOcr) {
+        updateAnnotationWithOcrRecomposite(latest, patch, shouldCommitHistory, true);
+      } else {
+        onUpdateAnnotation(draft.id, patch, shouldCommitHistory);
+      }
+    }
+  };
+
+  const scheduleDraftFlush = (delayMs = 160) => {
+    if (draftFlushTimerRef.current !== null) {
+      window.clearTimeout(draftFlushTimerRef.current);
+    }
+    draftFlushTimerRef.current = window.setTimeout(() => {
+      draftFlushTimerRef.current = null;
+      flushLocalDraftNow({ commitHistory: false, recompositeOcr: false, clearDraft: false });
+    }, delayMs);
+  };
+
   const commitAndCloseInlineEdit = (clearSelection = true) => {
     if (editingTextId) {
-      const latest = annotationsRef.current.find((a) => a.id === editingTextId);
+      const activeId = editingTextId;
+      const draft = localDraftRef.current?.id === activeId ? localDraftRef.current : null;
+      const latest = annotationsRef.current.find((a) => a.id === activeId);
+      const finalText = draft ? draft.text : (latest?.text ?? '');
       if (latest) {
-        if (latest.kind === 'text' && (latest.text ?? '').trim() === '' && !latest.backgroundColor) {
+        if (latest.kind === 'text' && finalText.trim() === '' && !latest.backgroundColor) {
+          if (draftFlushTimerRef.current !== null) {
+            window.clearTimeout(draftFlushTimerRef.current);
+            draftFlushTimerRef.current = null;
+          }
+          localDraftRef.current = null;
+          setLocalDraft(null);
           onDeleteAnnotation(latest.id);
+        } else if (draft) {
+          flushLocalDraftNow({
+            commitHistory: true,
+            recompositeOcr: true,
+            clearDraft: true,
+          });
         } else {
-          updateAnnotationWithOcrRecomposite(latest, { text: latest.text ?? '' }, true, true);
+          updateAnnotationWithOcrRecomposite(latest, { text: finalText }, true, true);
         }
+      } else {
+        localDraftRef.current = null;
+        setLocalDraft(null);
       }
       setEditingTextId(null);
     }
@@ -1179,11 +1420,124 @@ export const PdfPageSheet = memo(function PdfPageSheet({
     }
   };
 
-  const handleOpenTextRunEditor = async (run: ExtractedTextRun) => {
+  interface CaretOpenHint {
+    clientX?: number;
+    clientY?: number;
+    caretXNorm?: number;
+    edge?: 'start' | 'end' | 'first-line-x' | 'last-line-x';
+  }
+
+  const computeInitialCaretIndexForText = (
+    params: {
+      text: string;
+      rect: NormalizedRect;
+      fontSizePt: number;
+      fontWeight: number;
+      fontStyle: 'normal' | 'italic';
+      fontCss: string;
+      scaleX: number;
+      letterSpacingEm: number;
+      textAlign?: 'left' | 'center' | 'right';
+      lineHeightRatio?: number;
+      isMultiline?: boolean;
+    },
+    hint?: CaretOpenHint
+  ): number => {
+    const { text, rect } = params;
+    if (!text) return 0;
+    if (!hint) return text.length;
+    if (hint.edge === 'start') return 0;
+    if (hint.edge === 'end') return text.length;
+
+    let clickNorm: { x: number; y: number } | null = null;
+    if (typeof hint.clientX === 'number' && typeof hint.clientY === 'number') {
+      clickNorm = getNormalizedPointer(hint.clientX, hint.clientY, false);
+    } else if (typeof hint.caretXNorm === 'number') {
+      clickNorm = {
+        x: hint.caretXNorm,
+        y:
+          hint.edge === 'last-line-x'
+            ? rect.y + Math.max(0.001, rect.h - 0.001)
+            : rect.y + 0.001,
+      };
+    }
+
+    if (!clickNorm) return text.length;
+
+    return computeCaretIndexFromClick({
+      text,
+      rect,
+      clickNorm,
+      fontSizePt: params.fontSizePt,
+      pageWidthPt: displayDims.width,
+      pageHeightPt: displayDims.height,
+      lineHeightRatio: params.lineHeightRatio ?? 1.2,
+      textAlign: params.textAlign ?? 'left',
+      isMultiline: params.isMultiline,
+      measureWidthPt: (str) =>
+        measureTextWidthPt(
+          str,
+          params.fontSizePt,
+          params.fontWeight,
+          params.fontStyle,
+          params.fontCss,
+          params.scaleX,
+          params.letterSpacingEm
+        ),
+    });
+  };
+
+  const openExistingAnnotationForEdit = (ann: PdfAnnotation, hint?: CaretOpenHint) => {
+    onActivatePage(page.id);
+    if (editingTextId && editingTextId !== ann.id) {
+      flushLocalDraftNow({ commitHistory: true, recompositeOcr: true, clearDraft: true });
+    }
+    const fontCss =
+      ann.matchedFontCss ||
+      (ann.fontFamily === 'serif'
+        ? 'Georgia, serif'
+        : ann.fontFamily === 'mono'
+          ? 'var(--font-mono)'
+          : 'var(--font-sans)');
+    const fontWeight = ann.fontWeightNumeric ?? (ann.fontWeight === 'bold' ? 700 : 400);
+    const fontStyle = ann.fontStyle ?? 'normal';
+    const scaleX = ann.fontScaleX && Math.abs(ann.fontScaleX - 1) >= 0.01 ? ann.fontScaleX : 1;
+    const caretIndex = computeInitialCaretIndexForText(
+      {
+        text: ann.text ?? '',
+        rect: ann.rect,
+        fontSizePt: ann.fontSize ?? 12,
+        fontWeight,
+        fontStyle,
+        fontCss,
+        scaleX,
+        letterSpacingEm: ann.letterSpacingEm ?? 0,
+        textAlign: ann.textAlign,
+        lineHeightRatio:
+          ann.ocrInkGeometry?.lineHeightRatio ?? ann.nativeTextGeometry?.lineHeightRatio ?? 1.2,
+        isMultiline: Boolean(
+          ann.nativeTextGeometry?.isParagraph ||
+            ann.ocrInkGeometry?.isParagraph ||
+            (ann.text ?? '').includes('\n') ||
+            ann.kind === 'text'
+        ),
+      },
+      hint
+    );
+
+    const nextDraft = { id: ann.id, text: ann.text ?? '', rect: { ...ann.rect } };
+    localDraftRef.current = nextDraft;
+    setLocalDraft(nextDraft);
+    pendingCaretRef.current = { id: ann.id, index: caretIndex };
+    onSelectAnnotation(ann.id);
+    setEditingTextId(ann.id);
+  };
+
+  const handleOpenTextRunEditor = async (run: ExtractedTextRun, hint?: CaretOpenHint) => {
     onActivatePage(page.id);
     // Commit any currently active edit before opening another line
     if (editingTextId) {
-      commitAndCloseInlineEdit(false);
+      flushLocalDraftNow({ commitHistory: true, recompositeOcr: true, clearDraft: true });
     }
 
     // If an edit-text annotation already covers this exact run, reopen it instead of stacking a duplicate!
@@ -1201,8 +1555,7 @@ export const PdfPageSheet = memo(function PdfPageSheet({
     });
 
     if (existing) {
-      onSelectAnnotation(existing.id);
-      setEditingTextId(existing.id);
+      openExistingAnnotationForEdit(existing, hint);
       return;
     }
 
@@ -1226,7 +1579,40 @@ export const PdfPageSheet = memo(function PdfPageSheet({
       pageStyleProfile,
     });
     const id = `ann-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    onAddAnnotation({
+    const fontCss =
+      matched.matchedFontCss ||
+      (matched.fontFamily === 'serif'
+        ? 'Georgia, serif'
+        : matched.fontFamily === 'mono'
+          ? 'var(--font-mono)'
+          : 'var(--font-sans)');
+    const fontWeight = matched.fontWeightNumeric ?? (matched.fontWeight === 'bold' ? 700 : 400);
+    const fontStyle = matched.fontStyle ?? 'normal';
+    const scaleX =
+      matched.fontScaleX && Math.abs(matched.fontScaleX - 1) >= 0.01 ? matched.fontScaleX : 1;
+    const caretIndex = computeInitialCaretIndexForText(
+      {
+        text: run.text,
+        rect: matched.rect,
+        fontSizePt: matched.fontSize ?? 12,
+        fontWeight,
+        fontStyle,
+        fontCss,
+        scaleX,
+        letterSpacingEm: matched.letterSpacingEm ?? 0,
+        textAlign: matched.textAlign,
+        lineHeightRatio:
+          matched.ocrInkGeometry?.lineHeightRatio ?? matched.nativeTextGeometry?.lineHeightRatio ?? 1.2,
+        isMultiline: Boolean(
+          matched.nativeTextGeometry?.isParagraph ||
+            matched.ocrInkGeometry?.isParagraph ||
+            run.text.includes('\n')
+        ),
+      },
+      hint
+    );
+
+    const newAnn: PdfAnnotation = {
       id,
       pageId: page.id,
       kind: 'edit-text',
@@ -1257,7 +1643,12 @@ export const PdfPageSheet = memo(function PdfPageSheet({
       deblendedSourceDataUrl: matched.deblendedSourceDataUrl,
       ocrInkGeometry: matched.ocrInkGeometry,
       nativeTextGeometry: matched.nativeTextGeometry,
-    });
+    };
+    const nextDraft = { id, text: run.text, rect: { ...matched.rect } };
+    localDraftRef.current = nextDraft;
+    setLocalDraft(nextDraft);
+    pendingCaretRef.current = { id, index: caretIndex };
+    onAddAnnotation(newAnn);
     onSelectAnnotation(id);
     setEditingTextId(id);
 
@@ -1291,6 +1682,60 @@ export const PdfPageSheet = memo(function PdfPageSheet({
           // Keep instant gradient backdrop cleanly on fallback
         });
     }
+  };
+
+  const navigateFromActiveTextEditor = (
+    currentAnn: PdfAnnotation,
+    currentRect: NormalizedRect,
+    direction: 'up' | 'down' | 'next' | 'prev',
+    caretXNorm?: number
+  ): boolean => {
+    const blocks: EditableFlowBlock[] = [];
+    for (const ann of annotationsRef.current) {
+      if (ann.kind === 'text' || ann.kind === 'edit-text') {
+        blocks.push({
+          id: ann.id,
+          rect: ann.id === currentAnn.id ? currentRect : ann.rect,
+          text: ann.text ?? '',
+          source: 'annotation',
+          annotation: ann,
+        });
+      }
+    }
+    for (const run of editableRuns) {
+      blocks.push({
+        id: run.id,
+        rect: run.rect,
+        text: run.text,
+        source: 'run',
+        run,
+      });
+    }
+
+    const target = findNextEditableBlockTarget({
+      currentId: currentAnn.id,
+      currentRect,
+      direction,
+      caretXNorm,
+      blocks,
+    });
+    if (!target) return false;
+
+    const targetHint: CaretOpenHint =
+      direction === 'down'
+        ? { caretXNorm, edge: 'first-line-x' }
+        : direction === 'up'
+          ? { caretXNorm, edge: 'last-line-x' }
+          : direction === 'next'
+            ? { edge: 'start' }
+            : { edge: 'end' };
+
+    if (target.source === 'annotation' && target.annotation) {
+      openExistingAnnotationForEdit(target.annotation, targetHint);
+    } else if (target.source === 'run' && target.run) {
+      void handleOpenTextRunEditor(target.run, targetHint);
+    }
+    return true;
   };
 
   const cursorClass =
@@ -1414,8 +1859,9 @@ export const PdfPageSheet = memo(function PdfPageSheet({
             />
           ))}
 
-          {/* Real PDF Text Blocks: single-click in Edit Text mode, double-click in Select mode */}
-          {(activeTool === 'edit-text' || activeTool === 'select') &&
+          {/* Real PDF Text Blocks: single-click in Edit Text mode, double-click in Select mode (only mounted on visible pages) */}
+          {shouldRenderCanvas &&
+            (activeTool === 'edit-text' || activeTool === 'select') &&
             editableRuns.map((run) => (
               <button
                 key={run.id}
@@ -1426,22 +1872,28 @@ export const PdfPageSheet = memo(function PdfPageSheet({
                     e.stopPropagation();
                   }
                 }}
-                onClick={() => {
+                onClick={(e) => {
                   if (activeTool === 'edit-text') {
-                    handleOpenTextRunEditor(run);
+                    void handleOpenTextRunEditor(run, {
+                      clientX: e.clientX,
+                      clientY: e.clientY,
+                    });
                   }
                 }}
                 onDoubleClick={(e) => {
                   if (activeTool === 'select') {
                     e.stopPropagation();
-                    handleOpenTextRunEditor(run);
+                    void handleOpenTextRunEditor(run, {
+                      clientX: e.clientX,
+                      clientY: e.clientY,
+                    });
                   }
                 }}
                 title={
                   activeTool === 'edit-text'
                     ? (run.lineCount ?? 1) > 1
-                      ? `Edit paragraph (${run.lineCount} lines)`
-                      : `Edit existing text: "${run.text}"`
+                      ? `Click anywhere to type (${run.lineCount} lines)`
+                      : `Click anywhere to edit: "${run.text}"`
                     : (run.lineCount ?? 1) > 1
                       ? `Double-click to edit paragraph (${run.lineCount} lines)`
                       : `Double-click to edit: "${run.text}"`
@@ -1451,10 +1903,10 @@ export const PdfPageSheet = memo(function PdfPageSheet({
                     ? `Edit paragraph (${run.lineCount} lines): ${run.text}`
                     : `Edit text: ${run.text}`
                 }
-                className={`absolute text-left rounded-[2px] transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 ${
+                className={`absolute text-left rounded-[2px] transition-colors focus-visible:outline-2 focus-visible:outline-[#EA580C] ${
                   activeTool === 'edit-text'
-                    ? 'border border-dashed border-blue-500/45 hover:border-blue-600 hover:bg-blue-500/12 cursor-text'
-                    : 'border border-transparent hover:border-blue-400/55 hover:bg-blue-500/6 cursor-text'
+                    ? 'border border-transparent hover:border-[#EA580C]/45 hover:bg-[#FE6502]/[0.05] cursor-text'
+                    : 'border border-transparent hover:border-[#EA580C]/35 hover:bg-[#FE6502]/[0.035] cursor-text'
                 }`}
                 style={{
                   left: `${run.rect.x * 100}%`,
@@ -1629,8 +2081,8 @@ export const PdfPageSheet = memo(function PdfPageSheet({
                     key={`live-form-${field.name}`}
                     type="text"
                     aria-label={`Page form field: ${field.label}`}
+                    title={field.label}
                     value={String(val ?? '')}
-                    placeholder={field.label}
                     tabIndex={isFormInteractive ? 0 : -1}
                     readOnly={!isFormInteractive}
                     onPointerDown={
@@ -1856,8 +2308,13 @@ export const PdfPageSheet = memo(function PdfPageSheet({
 
             const activeOverride =
               liveDragOverride && liveDragOverride.annId === ann.id ? liveDragOverride : null;
+            const activeLocalDraft = isEditing && localDraft?.id === ann.id ? localDraft : null;
             const displayRect =
-              activeOverride?.mode === 'resize' ? activeOverride.rect : ann.rect;
+              activeOverride?.mode === 'resize'
+                ? activeOverride.rect
+                : activeLocalDraft
+                  ? activeLocalDraft.rect
+                  : ann.rect;
             const dragTranslate =
               activeOverride?.mode === 'move'
                 ? computeDragTranslatePx({
@@ -1883,7 +2340,7 @@ export const PdfPageSheet = memo(function PdfPageSheet({
                     e.stopPropagation();
                     onActivatePage(page.id);
                     if (editingTextId && editingTextId !== ann.id) {
-                      commitAndCloseInlineEdit(false);
+                      flushLocalDraftNow({ commitHistory: true, recompositeOcr: true, clearDraft: true });
                     }
                     return;
                   }
@@ -1912,27 +2369,31 @@ export const PdfPageSheet = memo(function PdfPageSheet({
                 onClick={(e) => {
                   if (activeTool === 'edit-text' && (ann.kind === 'text' || ann.kind === 'edit-text')) {
                     e.stopPropagation();
-                    onActivatePage(page.id);
-                    onSelectAnnotation(ann.id);
                     if (!isEditing) {
-                      setEditingTextId(ann.id);
+                      openExistingAnnotationForEdit(ann, {
+                        clientX: e.clientX,
+                        clientY: e.clientY,
+                      });
                     }
                   }
                 }}
                 onDoubleClick={(e) => {
                   if (ann.kind === 'text' || ann.kind === 'edit-text') {
                     e.stopPropagation();
-                    onActivatePage(page.id);
-                    onSelectAnnotation(ann.id);
-                    setEditingTextId(ann.id);
+                    openExistingAnnotationForEdit(ann, {
+                      clientX: e.clientX,
+                      clientY: e.clientY,
+                    });
                   }
                 }}
                 className={`absolute ${
-                  isSelected
-                    ? `ring-2 ring-[#1D4ED8] z-20${ann.kind === 'move-region' ? ' shadow-lg' : ''}`
-                    : ann.kind === 'redact'
-                      ? 'z-[18]'
-                      : 'z-10'
+                  isEditing
+                    ? 'ring-1 ring-[#EA580C]/55 rounded-[2px] z-20'
+                    : isSelected
+                      ? `ring-2 ring-[#EA580C] z-20${ann.kind === 'move-region' ? ' shadow-lg' : ''}`
+                      : ann.kind === 'redact'
+                        ? 'z-[18]'
+                        : 'z-10'
                 } ${
                   activeTool === 'select'
                     ? 'cursor-move'
@@ -2061,17 +2522,35 @@ export const PdfPageSheet = memo(function PdfPageSheet({
                           <textarea
                             autoFocus
                             ref={(el) => {
-                              if (el && ann.kind === 'text' && ann.text === 'New text' && document.activeElement !== el) {
-                                el.focus();
-                                el.select();
+                              activeTextareaRef.current = el;
+                              if (el) {
+                                const pending = pendingCaretRef.current;
+                                if (pending && pending.id === ann.id) {
+                                  pendingCaretRef.current = null;
+                                  const clamped = Math.max(0, Math.min(el.value.length, pending.index));
+                                  el.focus();
+                                  try {
+                                    el.setSelectionRange(clamped, clamped);
+                                  } catch {
+                                    // Ignore non-selectable edge cases
+                                  }
+                                } else if (
+                                  ann.kind === 'text' &&
+                                  ann.text === 'New text' &&
+                                  document.activeElement !== el
+                                ) {
+                                  el.focus();
+                                  el.select();
+                                }
                               }
                             }}
                             aria-label="Edit PDF text content"
-                            value={ann.text ?? ''}
+                            value={activeLocalDraft ? activeLocalDraft.text : (ann.text ?? '')}
                             onPointerDown={(e) => e.stopPropagation()}
                             onChange={(e) => {
                               const nextText = e.target.value;
-                              let workingRect = ann.rect;
+                              const baseRect = activeLocalDraft ? activeLocalDraft.rect : ann.rect;
+                              let workingRect = baseRect;
                               const isParagraphEdit = Boolean(
                                 ann.nativeTextGeometry?.isParagraph || ann.ocrInkGeometry?.isParagraph
                               );
@@ -2106,7 +2585,7 @@ export const PdfPageSheet = memo(function PdfPageSheet({
                                     ann.letterSpacingEm ?? 0
                                   );
                                   if (ann.isOcrEdit && ann.ocrInkGeometry) {
-                                    const origin = ann.originRect ?? ann.rect;
+                                    const origin = ann.originRect ?? baseRect;
                                     const originMidY = origin.y + origin.h * 0.5;
                                     const expandable = ann.ocrInkGeometry.expandableContainer;
                                     let minSafeX =
@@ -2151,15 +2630,15 @@ export const PdfPageSheet = memo(function PdfPageSheet({
                                         });
                                   } else {
                                     const safeW = computeSafeEditTextBoxWidth({
-                                      originRect: ann.originRect ?? ann.rect,
-                                      currentRect: ann.rect,
+                                      originRect: ann.originRect ?? baseRect,
+                                      currentRect: baseRect,
                                       measuredTextWidthPt: measuredWidthPt,
                                       pageWidthPt: displayDims.width,
                                       textRuns,
                                     });
-                                    if (Math.abs(safeW - ann.rect.w) > 0.002) {
+                                    if (Math.abs(safeW - baseRect.w) > 0.002) {
                                       workingRect = {
-                                        ...ann.rect,
+                                        ...baseRect,
                                         w: safeW,
                                       };
                                     }
@@ -2226,29 +2705,43 @@ export const PdfPageSheet = memo(function PdfPageSheet({
                                   pageHeightPt: displayDims.height,
                                 });
                               }
-                              const rectChanged =
-                                Math.abs(workingRect.x - ann.rect.x) > 0.001 ||
-                                Math.abs(workingRect.h - ann.rect.h) > 0.002 ||
-                                Math.abs(workingRect.w - ann.rect.w) > 0.002;
-                              onUpdateAnnotation(
-                                ann.id,
-                                rectChanged ? { text: nextText, rect: workingRect } : { text: nextText },
-                                false
-                              );
+
+                              const heightChanged = Math.abs(workingRect.h - baseRect.h) > 0.002;
+                              // Zero-lag Notepad typing: update local draft synchronously without re-rendering App.tsx!
+                              const nextDraft = { id: ann.id, text: nextText, rect: workingRect };
+                              localDraftRef.current = nextDraft;
+                              setLocalDraft(nextDraft);
+                              // Flush faster (45ms) when paragraph height grows/shrinks so Level 2 column reflow feels instantaneous
+                              scheduleDraftFlush(heightChanged ? 45 : 160);
                             }}
                             onBlur={() => {
-                              // Always read the freshest annotation snapshot so a concurrent color/font change is never overwritten!
+                              // Always read the freshest draft & annotation snapshot so concurrent toolbar edits are never lost
+                              const activeDraft =
+                                localDraftRef.current?.id === ann.id ? localDraftRef.current : null;
                               const latest = annotationsRef.current.find((a) => a.id === ann.id) ?? ann;
+                              const finalText = activeDraft ? activeDraft.text : (latest.text ?? '');
                               if (
                                 latest.kind === 'text' &&
-                                (latest.text ?? '').trim() === '' &&
+                                finalText.trim() === '' &&
                                 !latest.backgroundColor
                               ) {
+                                if (draftFlushTimerRef.current !== null) {
+                                  window.clearTimeout(draftFlushTimerRef.current);
+                                  draftFlushTimerRef.current = null;
+                                }
+                                localDraftRef.current = null;
+                                setLocalDraft(null);
                                 onDeleteAnnotation(latest.id);
+                              } else if (activeDraft) {
+                                flushLocalDraftNow({
+                                  commitHistory: true,
+                                  recompositeOcr: true,
+                                  clearDraft: true,
+                                });
                               } else {
                                 updateAnnotationWithOcrRecomposite(
                                   latest,
-                                  { text: latest.text ?? '' },
+                                  { text: finalText },
                                   true,
                                   true
                                 );
@@ -2256,18 +2749,129 @@ export const PdfPageSheet = memo(function PdfPageSheet({
                               setEditingTextId((prev) => (prev === ann.id ? null : prev));
                             }}
                             onKeyDown={(e) => {
+                              const ta = e.currentTarget;
+                              const curText = ta.value;
+                              const curRect = activeLocalDraft ? activeLocalDraft.rect : ann.rect;
+                              const isMultilineBlock = Boolean(
+                                ann.nativeTextGeometry?.isParagraph ||
+                                  ann.ocrInkGeometry?.isParagraph ||
+                                  curText.includes('\n') ||
+                                  ann.kind === 'text'
+                              );
+                              const measureLocal = (str: string) =>
+                                measureTextWidthPt(
+                                  str,
+                                  ann.fontSize ?? 12,
+                                  resolvedFontWeight,
+                                  resolvedFontStyle,
+                                  fontCss,
+                                  resolvedScaleX,
+                                  ann.letterSpacingEm ?? 0
+                                );
+
+                              if (e.key === 'Tab') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                const moved = navigateFromActiveTextEditor(
+                                  ann,
+                                  curRect,
+                                  e.shiftKey ? 'prev' : 'next'
+                                );
+                                if (!moved) {
+                                  commitAndCloseInlineEdit(false);
+                                }
+                                return;
+                              }
+
+                              if (
+                                (e.key === 'ArrowDown' || e.key === 'ArrowUp') &&
+                                !e.shiftKey &&
+                                !e.altKey &&
+                                !e.ctrlKey &&
+                                !e.metaKey
+                              ) {
+                                const caretPos = ta.selectionStart ?? curText.length;
+                                const edge = getCaretVisualLineEdge({
+                                  text: curText,
+                                  caretIndex: caretPos,
+                                  boxWidthPt: Math.max(12, curRect.w * displayDims.width),
+                                  fontSizePt: ann.fontSize ?? 12,
+                                  isMultiline: isMultilineBlock,
+                                  measureWidthPt: measureLocal,
+                                });
+                                if (
+                                  (e.key === 'ArrowDown' && edge.onLastLine) ||
+                                  (e.key === 'ArrowUp' && edge.onFirstLine)
+                                ) {
+                                  const caretXNorm = computeCaretXNormFromIndex({
+                                    text: curText,
+                                    caretIndex: caretPos,
+                                    rect: curRect,
+                                    fontSizePt: ann.fontSize ?? 12,
+                                    pageWidthPt: displayDims.width,
+                                    textAlign: ann.textAlign,
+                                    isMultiline: isMultilineBlock,
+                                    measureWidthPt: measureLocal,
+                                  });
+                                  const moved = navigateFromActiveTextEditor(
+                                    ann,
+                                    curRect,
+                                    e.key === 'ArrowDown' ? 'down' : 'up',
+                                    caretXNorm
+                                  );
+                                  if (moved) {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    return;
+                                  }
+                                }
+                              }
+
+                              if (
+                                e.key === 'Backspace' &&
+                                curText.length === 0 &&
+                                (ta.selectionStart ?? 0) === 0 &&
+                                (ta.selectionEnd ?? 0) === 0
+                              ) {
+                                const moved = navigateFromActiveTextEditor(ann, curRect, 'prev');
+                                if (moved) {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  if (ann.kind === 'text' && !ann.backgroundColor) {
+                                    onDeleteAnnotation(ann.id);
+                                  }
+                                  return;
+                                }
+                              }
+
                               if (
                                 e.key === 'Escape' ||
-                                (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) ||
-                                (e.key === 'Enter' &&
-                                  !e.shiftKey &&
-                                  ann.kind === 'edit-text' &&
-                                  !ann.nativeTextGeometry?.isParagraph &&
-                                  !ann.ocrInkGeometry?.isParagraph)
+                                (e.key === 'Enter' && (e.ctrlKey || e.metaKey))
                               ) {
                                 e.preventDefault();
                                 e.stopPropagation();
                                 commitAndCloseInlineEdit(e.key === 'Escape' || !ann.isOcrEdit);
+                                return;
+                              }
+
+                              if (
+                                e.key === 'Enter' &&
+                                !e.shiftKey &&
+                                ann.kind === 'edit-text' &&
+                                !ann.nativeTextGeometry?.isParagraph &&
+                                !ann.ocrInkGeometry?.isParagraph
+                              ) {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                const moved = navigateFromActiveTextEditor(
+                                  ann,
+                                  curRect,
+                                  'down',
+                                  curRect.x + 0.002
+                                );
+                                if (!moved) {
+                                  commitAndCloseInlineEdit(!ann.isOcrEdit);
+                                }
                               }
                             }}
                             className={`relative z-[1] h-full resize-none bg-transparent focus:outline-none ${
@@ -2277,13 +2881,14 @@ export const PdfPageSheet = memo(function PdfPageSheet({
                             }`}
                             style={{
                               width: resolvedScaleX !== 1 ? `${100 / resolvedScaleX}%` : '100%',
+                              caretColor: '#EA580C',
                               paddingTop:
                                 ann.kind === 'edit-text' && ann.ocrInkGeometry?.expandableContainer
                                   ? `${Math.max(
                                       0,
                                       Math.round(
                                         ann.ocrInkGeometry.inkOffsetYFrac *
-                                          ann.rect.h *
+                                          displayRect.h *
                                           pageSizePx.height
                                       ) - 2
                                     )}px`
@@ -2452,7 +3057,7 @@ export const PdfPageSheet = memo(function PdfPageSheet({
                       dragActionRef.current = nextAction;
                       setDragAction(nextAction);
                     }}
-                    className="w-5 h-5 -right-2.5 -bottom-2.5 md:w-3 md:h-3 md:-right-1.5 md:-bottom-1.5 bg-white border-2 border-[#1D4ED8] rounded-[3px] md:rounded-[2px] absolute cursor-nwse-resize"
+                    className="w-5 h-5 -right-2.5 -bottom-2.5 md:w-3 md:h-3 md:-right-1.5 md:-bottom-1.5 bg-white border-2 border-[#EA580C] rounded-[3px] md:rounded-[2px] absolute cursor-nwse-resize"
                   />
                 )}
               </div>
@@ -2711,7 +3316,7 @@ export const PdfPageSheet = memo(function PdfPageSheet({
                     }}
                     className={`h-6 px-1.5 rounded text-[11px] font-bold ${
                       selectedAnn.fontWeight === 'bold'
-                        ? 'bg-blue-600 text-white'
+                        ? 'bg-[#EA580C] text-white'
                         : 'hover:bg-white/15 text-slate-200'
                     }`}
                   >
@@ -2773,7 +3378,7 @@ export const PdfPageSheet = memo(function PdfPageSheet({
                         }}
                         className={`h-6 w-6 inline-flex items-center justify-center rounded ${
                           isActiveAlign
-                            ? 'bg-blue-600 text-white'
+                            ? 'bg-[#EA580C] text-white'
                             : 'hover:bg-white/15 text-slate-200'
                         }`}
                       >
@@ -2799,7 +3404,7 @@ export const PdfPageSheet = memo(function PdfPageSheet({
                     }}
                     className={`h-6 px-1.5 rounded text-[11px] italic font-serif ${
                       selectedAnn.fontStyle === 'italic'
-                        ? 'bg-blue-600 text-white'
+                        ? 'bg-[#EA580C] text-white'
                         : 'hover:bg-white/15 text-slate-200'
                     }`}
                   >
@@ -2825,7 +3430,7 @@ export const PdfPageSheet = memo(function PdfPageSheet({
                         }
                         className={`w-3.5 h-3.5 rounded-full border ${
                           selectedAnn.color.toLowerCase() === hex.toLowerCase()
-                            ? 'border-white ring-1 ring-blue-400'
+                            ? 'border-white ring-1 ring-[#FB923C]'
                             : 'border-white/40'
                         }`}
                         style={{ backgroundColor: hex }}
@@ -2886,7 +3491,7 @@ export const PdfPageSheet = memo(function PdfPageSheet({
                         }
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => commitAndCloseInlineEdit(!selectedAnn.isOcrEdit)}
-                        className="h-6 px-2 rounded bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-medium inline-flex items-center gap-1"
+                        className="h-6 px-2 rounded bg-[#EA580C] hover:bg-[#F97316] text-white text-[11px] font-medium inline-flex items-center gap-1"
                       >
                         <Check className="w-3 h-3" aria-hidden="true" />
                         <span>Done</span>
@@ -2926,7 +3531,7 @@ export const PdfPageSheet = memo(function PdfPageSheet({
                           }}
                           className={`h-6 px-1.5 inline-flex items-center justify-center gap-1 rounded text-[10px] font-medium transition-colors ${
                             comparingOriginalAnnotationId === selectedAnn.id
-                              ? 'bg-blue-600 text-white'
+                              ? 'bg-[#EA580C] text-white'
                               : 'hover:bg-white/15 text-slate-200'
                           }`}
                         >

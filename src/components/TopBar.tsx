@@ -25,6 +25,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import type { CompressionPreset, ExportDocumentFormat } from '../pdf/types';
+import { BrandLogo } from './BrandLogo';
 
 export type WorkspaceView = 'editor' | 'tools';
 
@@ -149,9 +150,9 @@ export function TopBar({
           href="/"
           onClick={(e) => handleRouteLink(e, 'editor')}
           aria-label="FolioPDF — Return to Editor"
-          className="font-display text-[15px] font-bold tracking-tight text-[#111827] hover:text-[#1D4ED8] whitespace-nowrap shrink-0 rounded"
+          className="inline-flex items-center shrink-0 rounded py-0.5 hover:opacity-85 transition-opacity"
         >
-          FolioPDF
+          <BrandLogo className="h-[24px] sm:h-[26px] w-auto" />
         </a>
 
         <nav
@@ -226,9 +227,9 @@ export function TopBar({
           href="/"
           onClick={(e) => handleRouteLink(e, 'editor')}
           aria-label="FolioPDF — Return to Editor"
-          className="font-display text-sm sm:text-[15px] font-bold tracking-tight text-[#111827] hover:text-[#1D4ED8] whitespace-nowrap shrink-0 rounded"
+          className="inline-flex items-center shrink-0 rounded py-0.5 hover:opacity-85 transition-opacity"
         >
-          FolioPDF
+          <BrandLogo className="h-[21px] sm:h-[24px] w-auto" />
         </a>
 
         {/* Clean 2-View Switcher: Editor | Tools */}
@@ -271,7 +272,7 @@ export function TopBar({
               aria-label="Document filename"
               value={fileName}
               onChange={(e) => onChangeFileName(e.target.value)}
-              className="hidden lg:block w-60 xl:w-72 h-7 px-2 text-[13px] font-medium text-[#1F2937] bg-transparent hover:bg-[#F3F4F6] hover:border-[#E5E7EB] focus:bg-white border border-transparent focus:border-[#2563EB] rounded-md truncate focus:outline-none"
+              className="hidden lg:block w-60 xl:w-72 h-7 px-2 text-[13px] font-medium text-[#1F2937] bg-transparent hover:bg-[#F3F4F6] hover:border-[#E5E7EB] focus:bg-white border border-transparent focus:border-[#EA580C] rounded-md truncate focus:outline-none"
             />
 
             <span className="hidden xl:inline font-mono text-[11px] text-[#6B7280] tabular-nums whitespace-nowrap shrink-0">
@@ -502,7 +503,7 @@ export function TopBar({
                         className="studio-btn w-full h-8 px-3 rounded-lg inline-flex items-center justify-between text-xs font-medium"
                       >
                         <span className="inline-flex items-center gap-1.5">
-                          <FileText className="w-3.5 h-3.5 text-[#1D4ED8]" aria-hidden="true" />
+                          <FileText className="w-3.5 h-3.5 text-[#EA580C]" aria-hidden="true" />
                           <span>Export as PDF</span>
                         </span>
                         <span className="font-mono text-[10px] text-[#6B7280]">.pdf</span>
@@ -520,7 +521,7 @@ export function TopBar({
                           role="menuitem"
                           data-testid="export-option-png"
                           onClick={() => chooseExport(() => onExportFormat('png'))}
-                          className="h-8 px-2.5 rounded-md bg-[#F8FAFC] hover:bg-[#EFF6FF] border border-[#E2E8F0] hover:border-[#93C5FD] text-[11px] font-medium text-[#1F2937] inline-flex items-center justify-between gap-1"
+                          className="h-8 px-2.5 rounded-md bg-[#F8FAFC] hover:bg-[#FFF7ED] border border-[#E2E8F0] hover:border-[#FDBA74] text-[11px] font-medium text-[#1F2937] inline-flex items-center justify-between gap-1"
                         >
                           <span className="inline-flex items-center gap-1.5 truncate">
                             <ImageDown className="w-3.5 h-3.5 text-[#4B5563] shrink-0" aria-hidden="true" />
@@ -533,7 +534,7 @@ export function TopBar({
                         role="menuitem"
                         data-testid="export-option-jpg"
                         onClick={() => chooseExport(() => onExportFormat('jpg'))}
-                        className="h-8 px-2.5 rounded-md bg-[#F8FAFC] hover:bg-[#EFF6FF] border border-[#E2E8F0] hover:border-[#93C5FD] text-[11px] font-medium text-[#1F2937] inline-flex items-center justify-between gap-1"
+                        className="h-8 px-2.5 rounded-md bg-[#F8FAFC] hover:bg-[#FFF7ED] border border-[#E2E8F0] hover:border-[#FDBA74] text-[11px] font-medium text-[#1F2937] inline-flex items-center justify-between gap-1"
                       >
                         <span className="inline-flex items-center gap-1.5 truncate">
                           <ImageDown className="w-3.5 h-3.5 text-[#4B5563] shrink-0" aria-hidden="true" />
@@ -547,7 +548,7 @@ export function TopBar({
                         role="menuitem"
                         data-testid="export-option-png-zip"
                         onClick={() => chooseExport(() => onExportFormat('png-zip'))}
-                        className={`h-8 px-2.5 rounded-md bg-[#F8FAFC] hover:bg-[#EFF6FF] border border-[#E2E8F0] hover:border-[#93C5FD] text-[11px] font-medium text-[#1F2937] inline-flex items-center justify-between gap-1 ${
+                        className={`h-8 px-2.5 rounded-md bg-[#F8FAFC] hover:bg-[#FFF7ED] border border-[#E2E8F0] hover:border-[#FDBA74] text-[11px] font-medium text-[#1F2937] inline-flex items-center justify-between gap-1 ${
                           isImageExportMode ? '' : 'col-span-2'
                         }`}
                       >
@@ -582,7 +583,7 @@ export function TopBar({
                           role="menuitem"
                           data-testid={`export-option-${id}`}
                           onClick={() => chooseExport(() => onExportFormat(id))}
-                          className="h-8 px-2.5 rounded-md bg-[#F8FAFC] hover:bg-[#EFF6FF] border border-[#E2E8F0] hover:border-[#93C5FD] text-[11px] font-medium text-[#1F2937] inline-flex items-center gap-1.5 text-left"
+                          className="h-8 px-2.5 rounded-md bg-[#F8FAFC] hover:bg-[#FFF7ED] border border-[#E2E8F0] hover:border-[#FDBA74] text-[11px] font-medium text-[#1F2937] inline-flex items-center gap-1.5 text-left"
                         >
                           <Icon className="w-3.5 h-3.5 text-[#4B5563] shrink-0" aria-hidden="true" />
                           <span className="truncate">{label}</span>
@@ -598,7 +599,7 @@ export function TopBar({
                       role="menuitem"
                       data-testid="export-option-protect"
                       onClick={() => chooseExport(onProtectPdfClick)}
-                      className="w-full h-8 px-2.5 rounded-md bg-[#F8FAFC] hover:bg-[#EFF6FF] border border-[#E2E8F0] hover:border-[#93C5FD] text-[11px] font-medium text-[#1F2937] inline-flex items-center justify-between"
+                      className="w-full h-8 px-2.5 rounded-md bg-[#F8FAFC] hover:bg-[#FFF7ED] border border-[#E2E8F0] hover:border-[#FDBA74] text-[11px] font-medium text-[#1F2937] inline-flex items-center justify-between"
                     >
                       <span className="inline-flex items-center gap-1.5">
                         <Lock className="w-3.5 h-3.5 text-[#4B5563]" aria-hidden="true" />
@@ -611,7 +612,7 @@ export function TopBar({
                       role="menuitem"
                       data-testid="export-option-print"
                       onClick={() => chooseExport(onPrintPdf)}
-                      className="w-full h-8 px-2.5 rounded-md bg-[#F8FAFC] hover:bg-[#EFF6FF] border border-[#E2E8F0] hover:border-[#93C5FD] text-[11px] font-medium text-[#1F2937] inline-flex items-center justify-between"
+                      className="w-full h-8 px-2.5 rounded-md bg-[#F8FAFC] hover:bg-[#FFF7ED] border border-[#E2E8F0] hover:border-[#FDBA74] text-[11px] font-medium text-[#1F2937] inline-flex items-center justify-between"
                     >
                       <span className="inline-flex items-center gap-1.5">
                         <Printer className="w-3.5 h-3.5 text-[#4B5563]" aria-hidden="true" />

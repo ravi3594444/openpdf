@@ -45,6 +45,14 @@ interface PdfCanvasStageProps {
   onSelectAnnotation: (id: string | null) => void;
   onAddAnnotation: (ann: PdfAnnotation) => void;
   onUpdateAnnotation: (id: string, patch: Partial<PdfAnnotation>, commitHistory?: boolean) => void;
+  onApplyAnnotationBatch?: (
+    mutation: {
+      add?: PdfAnnotation[];
+      update?: Array<{ id: string; patch: Partial<PdfAnnotation> }>;
+      removeIds?: string[];
+    },
+    commitHistory?: boolean
+  ) => void;
   onDuplicateAnnotation: (id: string) => void;
   onDeleteAnnotation: (id: string) => void;
   activeSignature: SavedSignature | null;
@@ -115,6 +123,7 @@ export const PdfCanvasStage = memo(function PdfCanvasStage({
   onSelectAnnotation,
   onAddAnnotation,
   onUpdateAnnotation,
+  onApplyAnnotationBatch,
   onDuplicateAnnotation,
   onDeleteAnnotation,
   activeSignature,
@@ -559,6 +568,7 @@ export const PdfCanvasStage = memo(function PdfCanvasStage({
                 onSelectAnnotation={onSelectAnnotation}
                 onAddAnnotation={onAddAnnotation}
                 onUpdateAnnotation={onUpdateAnnotation}
+                onApplyAnnotationBatch={onApplyAnnotationBatch}
                 onDuplicateAnnotation={onDuplicateAnnotation}
                 onDeleteAnnotation={onDeleteAnnotation}
                 activeSignature={activeSignature}

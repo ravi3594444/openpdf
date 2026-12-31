@@ -125,10 +125,13 @@ export function inferFontStyleFromPdfName(fontName?: string): InferredFontStyle 
     name.includes('black') ||
     name.includes('semibold') ||
     name.includes('demi') ||
+    name.includes('medi') ||
+    name.includes('cmbx') ||
     name.includes('-bd') ||
     name.endsWith('bd');
 
   let fontFamily: 'sans' | 'serif' | 'mono' = 'sans';
+  let matchedExplicitFamily = false;
   if (
     name.includes('courier') ||
     name.includes('mono') ||
@@ -136,9 +139,14 @@ export function inferFontStyleFromPdfName(fontName?: string): InferredFontStyle 
     name.includes('menlo') ||
     name.includes('code') ||
     name.includes('inconsolata') ||
-    name.includes('fira')
+    name.includes('fira') ||
+    name.includes('cmtt') ||
+    name.includes('lmmono') ||
+    name.includes('cursor') ||
+    name.includes('typewriter')
   ) {
     fontFamily = 'mono';
+    matchedExplicitFamily = true;
   } else if (
     name.includes('sans') ||
     name.includes('helvetica') ||
@@ -154,9 +162,14 @@ export function inferFontStyleFromPdfName(fontName?: string): InferredFontStyle 
     name.includes('proxima') ||
     name.includes('avenir') ||
     name.includes('futura') ||
-    name.includes('gotham')
+    name.includes('gotham') ||
+    name.includes('nimbussan') ||
+    name.includes('heros') ||
+    name.includes('cmss') ||
+    name.includes('lmsans')
   ) {
     fontFamily = 'sans';
+    matchedExplicitFamily = true;
   } else if (
     name.includes('times') ||
     name.includes('serif') ||
@@ -168,14 +181,32 @@ export function inferFontStyleFromPdfName(fontName?: string): InferredFontStyle 
     name.includes('baskerville') ||
     name.includes('merriweather') ||
     name.includes('playfair') ||
-    name.includes('lora')
+    name.includes('lora') ||
+    name.includes('nimbusrom') ||
+    name.includes('roman') ||
+    name.includes('termes') ||
+    name.includes('pagella') ||
+    name.includes('libertine') ||
+    name.includes('charter') ||
+    name.includes('utopia') ||
+    name.includes('century') ||
+    name.includes('bookman') ||
+    name.includes('stix') ||
+    name.includes('sabon') ||
+    name.includes('caslon') ||
+    name.includes('bodoni') ||
+    name.includes('didot') ||
+    /\bcm(r|ti|bx|sl|mi|sy|csc)\d*/.test(name) ||
+    name.includes('lmroman')
   ) {
     fontFamily = 'serif';
+    matchedExplicitFamily = true;
   }
 
   return {
     fontFamily,
     fontWeight: isBold ? 'bold' : 'normal',
+    ...(matchedExplicitFamily ? {} : { isGenericFallback: true }),
   };
 }
 
@@ -192,25 +223,36 @@ export function resolvePdfFontCssMatch(
 ): ResolvedPdfFontCss {
   const cleaned = stripPdfFontSubsetPrefix(rawFontName);
   const lower = cleaned.toLowerCase();
-  const base = inferFontStyleFromPdfName(cleaned);
+  const base = inferFontStyleFromPdfName(cleaned) as InferredFontStyle & {
+    isGenericFallback?: boolean;
+  };
 
   const fontFamily: 'sans' | 'serif' | 'mono' =
-    cleaned.length > 0 ? base.fontFamily : (fallbackFamily ?? 'sans');
+    cleaned.length > 0 && !base.isGenericFallback
+      ? base.fontFamily
+      : (fallbackFamily ?? base.fontFamily);
 
   const isItalic =
     fallbackStyle === 'italic' ||
     lower.includes('italic') ||
+    lower.includes('ital') ||
     lower.includes('oblique') ||
     lower.includes('slant') ||
+    /\bcm(ti|sl|mi)\d*/.test(lower) ||
     /-it\b|it$|oblique/.test(lower);
   const fontStyle: 'normal' | 'italic' = isItalic ? 'italic' : 'normal';
 
   let fontWeightNumeric = fallbackWeight === 'bold' || base.fontWeight === 'bold' ? 700 : 400;
   if (lower.includes('black') || lower.includes('heavy') || lower.includes('extrabold')) {
     fontWeightNumeric = 800;
-  } else if (lower.includes('bold') || lower.includes('-bd') || lower.endsWith('bd')) {
+  } else if (
+    lower.includes('bold') ||
+    lower.includes('cmbx') ||
+    lower.includes('-bd') ||
+    lower.endsWith('bd')
+  ) {
     fontWeightNumeric = 700;
-  } else if (lower.includes('semibold') || lower.includes('demi')) {
+  } else if (lower.includes('semibold') || lower.includes('demi') || lower.includes('medi')) {
     fontWeightNumeric = 600;
   } else if (lower.includes('medium')) {
     fontWeightNumeric = 500;

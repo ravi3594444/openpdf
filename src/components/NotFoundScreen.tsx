@@ -1,5 +1,6 @@
 import { ArrowLeft, LayoutGrid } from 'lucide-react';
 import type { SiteRoute } from '../site/siteRoutes';
+import { BrandLogo } from './BrandLogo';
 
 interface NotFoundScreenProps {
   attemptedPath: string;
@@ -18,6 +19,9 @@ export function NotFoundScreen({ attemptedPath, onNavigate }: NotFoundScreenProp
     >
       <div className="max-w-lg w-full bg-white border border-[#DCE0E6] rounded-xl p-7 sm:p-9 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-6 text-center">
         <div className="space-y-2">
+          <div className="flex justify-center pb-2">
+            <BrandLogo className="h-7 w-auto" />
+          </div>
           <p className="font-mono text-xs font-medium text-[#6B7280] tabular-nums">404</p>
           <h1 className="font-display text-2xl font-bold tracking-tight text-[#111827]">
             Page not found

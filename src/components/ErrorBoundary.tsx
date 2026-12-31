@@ -132,7 +132,15 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             </div>
 
             <div className="border-t border-[#E5E7EB] pt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B7280]">
-              <span>FolioPDF · 100% Local Browser Processing</span>
+              <span className="inline-flex items-center gap-1.5">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 54 68" fill="none" aria-hidden="true" className="h-4 w-auto">
+                  <path
+                    d="M 52.8 0.4 C 29.2 1.6 1.5 7.4 0.3 22.6 C -0.5 33.8 11.8 50.8 26.8 67.4 C 21.9 52.4 24.4 40.2 42.6 31.3 C 34.0 28.0 23.4 29.6 17.2 34.9 C 17.7 24.6 28.6 21.3 39.2 17.3 C 47.6 13.9 51.6 8.0 52.8 0.4 Z"
+                    fill="#FE6502"
+                  />
+                </svg>
+                <span>FolioPDF · 100% Local Browser Processing</span>
+              </span>
               <div className="flex items-center gap-2.5">
                 <a href="/privacy" className="hover:text-[#111827] hover:underline">
                   Privacy Policy

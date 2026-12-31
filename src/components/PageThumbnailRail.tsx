@@ -131,12 +131,12 @@ const PageThumbCard = memo(function PageThumbCard({
         onClick={() => onSelectPageId(page.id)}
         aria-label={`Select page ${pageNumber}`}
         aria-current={isActive ? 'page' : undefined}
-        className="w-full flex flex-col items-center focus-visible:outline-2 focus-visible:outline-blue-600 rounded"
+        className="w-full flex flex-col items-center focus-visible:outline-2 focus-visible:outline-[#EA580C] rounded"
       >
         <div
           className={`bg-white overflow-hidden rounded-[2px] transition-shadow ${
             isActive
-              ? 'ring-2 ring-[#1D4ED8] shadow-sm'
+              ? 'ring-2 ring-[#EA580C] shadow-sm'
               : 'ring-1 ring-black/10 shadow-[0_1px_3px_rgba(15,23,42,0.08)]'
           }`}
         >
@@ -146,7 +146,7 @@ const PageThumbCard = memo(function PageThumbCard({
 
       <div className="mt-2 flex items-center justify-between gap-1 px-0.5">
         <div className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[#4B5563]">
-          <span className={isActive ? 'font-semibold text-[#1D4ED8]' : ''}>{pageNumber}</span>
+          <span className={isActive ? 'font-semibold text-[#EA580C]' : ''}>{pageNumber}</span>
           {redactionCount > 0 && (
             <span className="text-[#B91C1C]" title={`${redactionCount} redaction(s)`}>
               · {redactionCount}R
@@ -313,7 +313,7 @@ export const PageThumbnailRail = memo(function PageThumbnailRail({
             <button
               type="button"
               onClick={onCloseMobile}
-              className="md:hidden text-xs font-semibold text-[#1D4ED8] px-2 py-0.5 rounded"
+              className="md:hidden text-xs font-semibold text-[#EA580C] px-2 py-0.5 rounded"
             >
               Done
             </button>
@@ -378,7 +378,7 @@ export const PageThumbnailRail = memo(function PageThumbnailRail({
                 onOpenToolsHub();
               }
             }}
-            className="w-full h-8 md:h-7 px-2.5 rounded-md bg-[#F6F7F9] hover:bg-[#EBEEF4] text-[#1D4ED8] text-[11px] font-medium inline-flex items-center justify-between transition-colors"
+            className="w-full h-8 md:h-7 px-2.5 rounded-md bg-[#F6F7F9] hover:bg-[#FFF7ED] text-[#EA580C] text-[11px] font-medium inline-flex items-center justify-between transition-colors"
           >
             <span>Split, Compress &amp; Tools</span>
             <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />

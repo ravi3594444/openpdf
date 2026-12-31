@@ -144,7 +144,7 @@ export function getActiveToolHudMeta(
       }
       return {
         label: 'Edit Text',
-        hint: 'Click any outlined text line to edit directly',
+        hint: 'Click any text to type · Arrow keys & Tab flow across lines',
         isEditingMode: true,
         tone: 'blue',
       };

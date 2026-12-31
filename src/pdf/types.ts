@@ -202,6 +202,8 @@ export interface PdfAnnotation {
   miganBackdropApplied?: boolean;
   /** Original rect at creation time so unchanged-prefix pixel preservation disables if user drags box away */
   originRect?: NormalizedRect;
+  /** ID of an expanding paragraph annotation that automatically nudged this sibling block downward */
+  reflowedByAnnotationId?: string;
   /** Original untouched screenshot pixels inside originRect for hybrid partial-line preservation */
   sourceCropDataUrl?: string;
   /** ClearType-unpremultiplied transparent PNG of original run for pixel-exact suffix transplanting */

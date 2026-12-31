@@ -1691,6 +1691,47 @@ export default function App() {
     [pushHistory]
   );
 
+  const handleApplyAnnotationBatch = useCallback(
+    (
+      mutation: {
+        add?: PdfAnnotation[];
+        update?: Array<{ id: string; patch: Partial<PdfAnnotation> }>;
+        removeIds?: string[];
+      },
+      commitHistory = false
+    ) => {
+      const hasAdds = Boolean(mutation.add && mutation.add.length > 0);
+      const hasUpdates = Boolean(mutation.update && mutation.update.length > 0);
+      const hasRemovals = Boolean(mutation.removeIds && mutation.removeIds.length > 0);
+      if (!hasAdds && !hasUpdates && !hasRemovals) return;
+      if (commitHistory) pushHistory();
+
+      const removeSet = hasRemovals ? new Set(mutation.removeIds) : null;
+      const updateMap = hasUpdates
+        ? new Map(mutation.update!.map((entry) => [entry.id, entry.patch]))
+        : null;
+
+      setAnnotations((prev) => {
+        let next = removeSet ? prev.filter((a) => !removeSet.has(a.id)) : prev;
+        if (updateMap && updateMap.size > 0) {
+          next = next.map((a) => {
+            const patch = updateMap.get(a.id);
+            return patch ? { ...a, ...patch } : a;
+          });
+        }
+        if (hasAdds) {
+          const existingIds = new Set(next.map((a) => a.id));
+          const fresh = mutation.add!.filter((a) => !existingIds.has(a.id));
+          if (fresh.length > 0) {
+            next = [...next, ...fresh];
+          }
+        }
+        return next;
+      });
+    },
+    [pushHistory]
+  );
+
   const handleRotatePage = useCallback(
     async (pageId: string) => {
       if (document.activeElement instanceof HTMLTextAreaElement) {
@@ -3598,6 +3639,7 @@ export default function App() {
               onSelectAnnotation={setSelectedAnnotationId}
               onAddAnnotation={handleAddAnnotation}
               onUpdateAnnotation={handleUpdateAnnotation}
+              onApplyAnnotationBatch={handleApplyAnnotationBatch}
               onDuplicateAnnotation={handleDuplicateAnnotation}
               onDeleteAnnotation={handleDeleteAnnotation}
               activeSignature={activeSignature}

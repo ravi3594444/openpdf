@@ -401,12 +401,79 @@ export async function createSampleContractPdf(): Promise<Uint8Array> {
   return doc.save({ useObjectStreams: true });
 }
 
-function humanizeFieldName(raw: string): string {
-  return raw
+export function humanizeFieldName(raw: string, tooltip?: string): string {
+  const cleanTooltip = (tooltip ?? '').replace(/\s+/g, ' ').trim();
+  if (cleanTooltip.length > 0 && cleanTooltip.length <= 80) {
+    return cleanTooltip;
+  }
+  // Strip Adobe LiveCycle / XFA boilerplate prefixes such as topmostSubform[0].Page1[0]...
+  const segments = raw
+    .split('.')
+    .map((seg) => seg.replace(/\[\d+\]/g, '').trim())
+    .filter(
+      (seg) =>
+        seg.length > 0 &&
+        !/^(topmostsubform|form\d*|subform\d*|page\d+|bodypage\d*|sf\d*|header|footer)$/i.test(seg)
+    );
+  const leaf = segments.length > 0 ? segments[segments.length - 1] : raw.replace(/\[\d+\]/g, '');
+  const formatted = leaf
     .replace(/[_-]+/g, ' ')
     .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/\s+/g, ' ')
     .replace(/\b\w/g, (m) => m.toUpperCase())
     .trim();
+  return formatted || raw.trim() || 'Form Field';
+}
+
+function readPdfFieldTooltip(field: {
+  acroField: { dict: PDFDict; getWidgets: () => Array<{ dict: PDFDict }> };
+}): string | undefined {
+  try {
+    const fieldTu = field.acroField.dict.lookupMaybe(PDFName.of('TU'), PDFString, PDFHexString);
+    const fieldText = fieldTu?.decodeText?.().trim();
+    if (fieldText) return fieldText;
+    const widgets = field.acroField.getWidgets();
+    for (const w of widgets) {
+      const widgetTu = w.dict.lookupMaybe(PDFName.of('TU'), PDFString, PDFHexString);
+      const widgetText = widgetTu?.decodeText?.().trim();
+      if (widgetText) return widgetText;
+    }
+  } catch {
+    // Ignore malformed /TU entries
+  }
+  return undefined;
+}
+
+/**
+ * Computes the effective visible PDF page box (CropBox intersected with MediaBox, matching
+ * PDF 1.7 §14.11.2 and pdf.js `page.view`). Prevents shifted clicks, form fields, and
+ * annotations on print-bleed, InDesign, and cropped-scan PDFs where CropBox != MediaBox.
+ */
+export function getEffectivePdfPageBox(page: PDFPage): {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+} {
+  const mb = page.getMediaBox();
+  const mbX1 = mb.x;
+  const mbY1 = mb.y;
+  const mbX2 = mb.x + mb.width;
+  const mbY2 = mb.y + mb.height;
+
+  try {
+    const cb = page.getCropBox();
+    const x1 = Math.max(mbX1, cb.x);
+    const y1 = Math.max(mbY1, cb.y);
+    const x2 = Math.min(mbX2, cb.x + cb.width);
+    const y2 = Math.min(mbY2, cb.y + cb.height);
+    if (x2 - x1 > 1 && y2 - y1 > 1) {
+      return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
+    }
+  } catch {
+    // Fall back to MediaBox
+  }
+  return { x: mb.x, y: mb.y, width: mb.width, height: mb.height };
 }
 
 function normalizePdfPageRotation(rawAngle: number): PageRotation {
@@ -433,13 +500,17 @@ function pdfWidgetRectToDisplayedNormalized(
   r: { x: number; y: number; width: number; height: number },
   rawWidthPt: number,
   rawHeightPt: number,
-  nativeRotation: PageRotation
+  nativeRotation: PageRotation,
+  originX = 0,
+  originY = 0
 ): NormalizedRect {
   const safeW = Math.max(1, rawWidthPt);
   const safeH = Math.max(1, rawHeightPt);
+  const relX = r.x - originX;
+  const relY = r.y - originY;
   const base: NormalizedRect = {
-    x: Math.max(0, Math.min(1, r.x / safeW)),
-    y: Math.max(0, Math.min(1, 1 - (r.y + r.height) / safeH)),
+    x: Math.max(0, Math.min(1, relX / safeW)),
+    y: Math.max(0, Math.min(1, 1 - (relY + r.height) / safeH)),
     w: Math.max(0.01, Math.min(1, r.width / safeW)),
     h: Math.max(0.01, Math.min(1, r.height / safeH)),
   };
@@ -503,9 +574,15 @@ export async function inspectPdfSource(bytes: Uint8Array): Promise<{
   const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
   const pages = doc.getPages();
   const rawSizes = pages.map((page) => {
-    const { width, height } = page.getSize();
+    const box = getEffectivePdfPageBox(page);
     const nativeRotation = normalizePdfPageRotation(page.getRotation().angle);
-    return { rawWidth: width, rawHeight: height, nativeRotation };
+    return {
+      originX: box.x,
+      originY: box.y,
+      rawWidth: box.width,
+      rawHeight: box.height,
+      nativeRotation,
+    };
   });
   const pageDimensions = pages.map((page, idx) => {
     const { rawWidth, rawHeight, nativeRotation } = rawSizes[idx];
@@ -524,6 +601,7 @@ export async function inspectPdfSource(bytes: Uint8Array): Promise<{
     const form = doc.getForm();
     for (const field of form.getFields()) {
       const name = field.getName();
+      const label = humanizeFieldName(name, readPdfFieldTooltip(field));
       let pageIndex: number | undefined;
       let rect: NormalizedRect | undefined;
       try {
@@ -544,7 +622,9 @@ export async function inspectPdfSource(bytes: Uint8Array): Promise<{
                 r,
                 raw.rawWidth,
                 raw.rawHeight,
-                raw.nativeRotation
+                raw.nativeRotation,
+                raw.originX,
+                raw.originY
               );
             }
           }
@@ -556,7 +636,7 @@ export async function inspectPdfSource(bytes: Uint8Array): Promise<{
       if (field instanceof PDFTextField) {
         formFields.push({
           name,
-          label: humanizeFieldName(name),
+          label,
           type: 'text',
           value: field.getText() ?? '',
           pageIndex,
@@ -565,7 +645,7 @@ export async function inspectPdfSource(bytes: Uint8Array): Promise<{
       } else if (field instanceof PDFCheckBox) {
         formFields.push({
           name,
-          label: humanizeFieldName(name),
+          label,
           type: 'checkbox',
           value: field.isChecked(),
           pageIndex,
@@ -576,7 +656,7 @@ export async function inspectPdfSource(bytes: Uint8Array): Promise<{
         const selected = field.getSelected();
         formFields.push({
           name,
-          label: humanizeFieldName(name),
+          label,
           type: 'dropdown',
           value: selected[0] ?? '',
           options: opts,
@@ -609,7 +689,9 @@ export async function inspectPdfSource(bytes: Uint8Array): Promise<{
                 r,
                 raw.rawWidth,
                 raw.rawHeight,
-                raw.nativeRotation
+                raw.nativeRotation,
+                raw.originX,
+                raw.originY
               ),
             });
           });
@@ -618,7 +700,7 @@ export async function inspectPdfSource(bytes: Uint8Array): Promise<{
         }
         formFields.push({
           name,
-          label: humanizeFieldName(name),
+          label,
           type: 'radio',
           value: selected,
           options: opts.length > 0 ? opts : optionWidgets.map((w) => w.value),
@@ -673,11 +755,18 @@ function applyFormValuesToPdfForm(
         if (pIdx === undefined && pages.length === 1) pIdx = 0;
         if (pIdx === undefined) continue;
         const page = pages[pIdx];
-        const { width: rawW, height: rawH } = page.getSize();
+        const pageBox = getEffectivePdfPageBox(page);
         const nativeRot = normalizePdfPageRotation(page.getRotation().angle);
         const r = widget.getRectangle();
-        if (rawW <= 0 || rawH <= 0 || r.width <= 0 || r.height <= 0) continue;
-        const rect = pdfWidgetRectToDisplayedNormalized(r, rawW, rawH, nativeRot);
+        if (pageBox.width <= 0 || pageBox.height <= 0 || r.width <= 0 || r.height <= 0) continue;
+        const rect = pdfWidgetRectToDisplayedNormalized(
+          r,
+          pageBox.width,
+          pageBox.height,
+          nativeRot,
+          pageBox.x,
+          pageBox.y
+        );
         const fieldHeightPt = nativeRot === 90 || nativeRot === 270 ? r.width : r.height;
         const fontSize = Math.max(8, Math.min(15, Math.round(fieldHeightPt * 0.56 * 10) / 10));
         unicodeOverlays.push({
@@ -1236,8 +1325,16 @@ export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8
         }
         if (touched) {
           const form = srcDoc.getForm();
-          form.updateFieldAppearances();
-          form.flatten();
+          try {
+            form.updateFieldAppearances();
+          } catch {
+            // One malformed widget in a real-world PDF must not abort flattening all valid fields
+          }
+          try {
+            form.flatten();
+          } catch {
+            // Keep updated field values intact even if flatten encounters a corrupt widget
+          }
         }
       } catch {
         // No AcroForm dictionary
@@ -1558,18 +1655,18 @@ export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8
         });
         continue;
       }
-      const srcSize = srcPage.getSize();
+      const srcBox = getEffectivePdfPageBox(srcPage);
       const placement = computeEmbeddedPagePlacementPdf(
-        srcSize.width,
-        srcSize.height,
+        srcBox.width,
+        srcBox.height,
         activeCanvasBox
       );
       targetPage = outDoc.addPage([placement.outWidthPt, placement.outHeightPt]);
       const srcClip = getEffectiveSourceClip(activeCanvasBox);
-      const pdfClipX = placement.drawX + srcClip.x * srcSize.width;
-      const pdfClipY = placement.drawY + (1 - (srcClip.y + srcClip.h)) * srcSize.height;
-      const pdfClipW = srcClip.w * srcSize.width;
-      const pdfClipH = srcClip.h * srcSize.height;
+      const pdfClipX = placement.drawX + srcClip.x * srcBox.width;
+      const pdfClipY = placement.drawY + (1 - (srcClip.y + srcClip.h)) * srcBox.height;
+      const pdfClipW = srcClip.w * srcBox.width;
+      const pdfClipH = srcClip.h * srcBox.height;
       const hasExpanded = canvasBoxHasExpandedMargins(activeCanvasBox);
       const fillHex = (activeCanvasBox.fillColor || '#FFFFFF').toUpperCase();
       if (hasExpanded && fillHex !== '#FFFFFF') {
@@ -1588,7 +1685,12 @@ export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8
         sourceRefIndexes.set(pageItem.sourceId, refIndex);
       }
       sanitizeSourcePageForIsolatedCopy(srcDoc, pageItem.sourcePageIndex, refIndex);
-      const embeddedPage = await outDoc.embedPage(srcPage);
+      const embeddedPage = await outDoc.embedPage(srcPage, {
+        left: srcBox.x,
+        bottom: srcBox.y,
+        right: srcBox.x + srcBox.width,
+        top: srcBox.y + srcBox.height,
+      });
       targetPage.pushOperators(
         pushGraphicsState(),
         rectangle(pdfClipX, pdfClipY, pdfClipW, pdfClipH),
@@ -1608,8 +1710,8 @@ export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8
       targetPage.drawPage(embeddedPage, {
         x: placement.drawX,
         y: placement.drawY,
-        width: srcSize.width,
-        height: srcSize.height,
+        width: srcBox.width,
+        height: srcBox.height,
       });
       targetPage.pushOperators(popGraphicsState());
     } else {
@@ -1639,14 +1741,21 @@ export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8
       targetPage.setRotation(degrees((existingAngle + pageItem.rotation) % 360));
     }
 
-    const { width: pageW, height: pageH } = targetPage.getSize();
+    const pageBox = getEffectivePdfPageBox(targetPage);
+    const { x: pageOriginX, y: pageOriginY, width: pageW, height: pageH } = pageBox;
     const { repairLayers, solidRepairLayers, foregroundLayers, redactionLayers } =
       orderAnnotationsForTwoPassExport(effectiveAnnotations);
 
     // Pass 1: Draw all healed background origin patches FIRST so swapped/overlapping cutouts sit cleanly on top
     for (const repair of repairLayers) {
       try {
-        const originBox = normalizedRectToPdfPoints(repair.originRect, pageW, pageH);
+        const originBox = normalizedRectToPdfPoints(
+          repair.originRect,
+          pageW,
+          pageH,
+          pageOriginX,
+          pageOriginY
+        );
         const { bytes, isPng } = dataUrlToUint8Array(repair.backdropDataUrl);
         const embeddedRepair = isPng
           ? await outDoc.embedPng(bytes)
@@ -1662,7 +1771,13 @@ export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8
       }
     }
     for (const solid of solidRepairLayers) {
-      const originBox = normalizedRectToPdfPoints(solid.originRect, pageW, pageH);
+      const originBox = normalizedRectToPdfPoints(
+        solid.originRect,
+        pageW,
+        pageH,
+        pageOriginX,
+        pageOriginY
+      );
       const bg = parseHexColor(solid.backgroundColor);
       targetPage.drawRectangle({
         x: originBox.x - 0.5,
@@ -1675,7 +1790,7 @@ export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8
 
     // Pass 2: Draw all non-redaction foreground annotations in stable user stacking order
     for (const ann of foregroundLayers) {
-      const box = normalizedRectToPdfPoints(ann.rect, pageW, pageH);
+      const box = normalizedRectToPdfPoints(ann.rect, pageW, pageH, pageOriginX, pageOriginY);
       const c = parseHexColor(ann.color);
 
       if (ann.kind === 'whiteout') {
@@ -1754,7 +1869,7 @@ export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8
           );
           const maskBox =
             isInPlaceParagraph && ann.originRect
-              ? normalizedRectToPdfPoints(ann.originRect, pageW, pageH)
+              ? normalizedRectToPdfPoints(ann.originRect, pageW, pageH, pageOriginX, pageOriginY)
               : box;
           const bg = parseHexColor(ann.backgroundColor || '#FFFFFF');
           const bleed = ann.kind === 'edit-text' ? 0.5 : 1.5;
@@ -1826,7 +1941,7 @@ export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8
             }
             targetPage.drawText(line, {
               x: lineX,
-              y: Math.max(4, lineY),
+              y: Math.max(pageOriginY + 4, lineY),
               size: fontSize,
               font,
               color: rgb(c.r, c.g, c.b),
@@ -1837,8 +1952,20 @@ export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8
       } else if (ann.kind === 'ink' && ann.points && ann.points.length > 1) {
         const thickness = ann.strokeWidth ?? 2.2;
         for (let i = 1; i < ann.points.length; i++) {
-          const prev = normalizedPointToPdfPoint(ann.points[i - 1], pageW, pageH);
-          const curr = normalizedPointToPdfPoint(ann.points[i], pageW, pageH);
+          const prev = normalizedPointToPdfPoint(
+            ann.points[i - 1],
+            pageW,
+            pageH,
+            pageOriginX,
+            pageOriginY
+          );
+          const curr = normalizedPointToPdfPoint(
+            ann.points[i],
+            pageW,
+            pageH,
+            pageOriginX,
+            pageOriginY
+          );
           targetPage.drawLine({
             start: prev,
             end: curr,
@@ -1915,7 +2042,7 @@ export async function buildExportedPdf(options: ExportPdfOptions): Promise<Uint8
 
     // Pass 3: Fallback solid black redaction blocks LAST on top of everything when rasterizeRedactedPage is omitted
     for (const ann of redactionLayers) {
-      const box = normalizedRectToPdfPoints(ann.rect, pageW, pageH);
+      const box = normalizedRectToPdfPoints(ann.rect, pageW, pageH, pageOriginX, pageOriginY);
       targetPage.drawRectangle({
         x: box.x,
         y: box.y,

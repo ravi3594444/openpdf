@@ -61,24 +61,28 @@ export function getDisplayDimensions(
 export function normalizedRectToPdfPoints(
   rect: NormalizedRect,
   pageWidthPt: number,
-  pageHeightPt: number
+  pageHeightPt: number,
+  originX = 0,
+  originY = 0
 ): { x: number; y: number; width: number; height: number } {
   const width = rect.w * pageWidthPt;
   const height = rect.h * pageHeightPt;
-  const x = rect.x * pageWidthPt;
+  const x = originX + rect.x * pageWidthPt;
   // PDF coordinate origin is bottom-left; normalized coordinates are top-left
-  const y = pageHeightPt - (rect.y + rect.h) * pageHeightPt;
+  const y = originY + pageHeightPt - (rect.y + rect.h) * pageHeightPt;
   return { x, y, width, height };
 }
 
 export function normalizedPointToPdfPoint(
   point: NormalizedPoint,
   pageWidthPt: number,
-  pageHeightPt: number
+  pageHeightPt: number,
+  originX = 0,
+  originY = 0
 ): { x: number; y: number } {
   return {
-    x: point.x * pageWidthPt,
-    y: pageHeightPt - point.y * pageHeightPt,
+    x: originX + point.x * pageWidthPt,
+    y: originY + pageHeightPt - point.y * pageHeightPt,
   };
 }
 
