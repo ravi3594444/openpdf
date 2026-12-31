@@ -1,5 +1,7 @@
 # FolioPDF
 
+**Live app: [FPDF – Free PDF Editor, No Upload](https://fpdf.studyguide.net/)**
+
 100% client-side PDF and screenshot editor running entirely in browser memory and WebAssembly — zero server uploads, zero accounts, zero watermarks.
 
 ## Core Capabilities
