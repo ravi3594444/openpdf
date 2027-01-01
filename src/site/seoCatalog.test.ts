@@ -48,8 +48,8 @@ const SAMPLE_TEMPLATE = `<!doctype html>
   </body>
 </html>`;
 
-test('all 8 tool landing routes parse cleanly and have unique SEO-bounded titles and descriptions', () => {
-  assert.equal(TOOL_LANDING_SPECS.length, 8);
+test('all 12 tool landing routes parse cleanly and have unique SEO-bounded titles and descriptions', () => {
+  assert.equal(TOOL_LANDING_SPECS.length, 12);
   const seenTitles = new Set<string>();
   const seenDescs = new Set<string>();
 
@@ -91,8 +91,8 @@ test('origin normalization and absolute URL generation handle custom domains cle
   assert.equal(buildAbsoluteUrl('/redact-pdf', ''), '/redact-pdf');
 });
 
-test('buildStructuredDataJsonLd outputs WebApplication, BreadcrumbList, and FAQPage for tool routes', () => {
-  const spec = TOOL_LANDING_BY_SLUG['redact-pdf'];
+test('buildStructuredDataJsonLd outputs SoftwareApplication + WebApplication, BreadcrumbList, and FAQPage for tool routes', () => {
+  const spec = TOOL_LANDING_BY_SLUG['redact-ssn-from-pdf'];
   const ld = buildStructuredDataJsonLd({
     routePath: spec.path,
     title: spec.title,
@@ -103,11 +103,17 @@ test('buildStructuredDataJsonLd outputs WebApplication, BreadcrumbList, and FAQP
 
   assert.equal(ld['@context'], 'https://schema.org');
   const types = ld['@graph'].map((n) => n['@type']);
-  assert.deepEqual(types, ['WebApplication', 'BreadcrumbList', 'FAQPage']);
+  assert.deepEqual(types, [['SoftwareApplication', 'WebApplication'], 'BreadcrumbList', 'FAQPage']);
 
-  const webApp = ld['@graph'][0];
-  assert.equal(webApp.url, 'https://foliopdf.com/redact-pdf');
+  const webApp = ld['@graph'][0] as Record<string, unknown>;
+  assert.equal(webApp.url, 'https://foliopdf.com/redact-ssn-from-pdf');
   assert.equal(webApp.image, 'https://foliopdf.com/og-card.jpg');
+  assert.equal(webApp.applicationCategory, 'UtilitiesApplication');
+  assert.equal(webApp.operatingSystem, 'Any');
+  assert.equal((webApp.offers as { price: string }).price, '0');
+  assert.equal(spec.targetPatternPreset, 'ssn');
+  assert.equal(TOOL_LANDING_BY_SLUG['compress-pdf-under-200kb'].targetCompression, 'compact');
+  assert.equal(TOOL_LANDING_BY_SLUG['images-to-pdf-under-2mb'].forcePdfOutput, true);
 
   const faqNode = ld['@graph'][2] as { mainEntity: Array<{ name: string }> };
   assert.equal(faqNode.mainEntity.length, 6);
@@ -276,3 +282,23 @@ test('buildLlmsTxt and buildLlmsFullTxt emit structured Markdown with absolute U
   assert.ok(full.includes('| Feature | FolioPDF | Adobe Acrobat Pro | Smallpdf (Web) | iLovePDF (Web) |'));
   assert.ok(full.includes('Student & Exam PDF Toolkit'));
 });
+
+test('prerendered homepage shell matches clean dropzone without raw link list or visible llms.txt flash', () => {
+  const html = renderPrerenderedRouteHtml({
+    templateHtml: SAMPLE_TEMPLATE,
+    route: 'editor',
+    origin: DEFAULT_SITE_ORIGIN,
+  });
+
+  assert.ok(
+    html.includes(
+      '<link rel="alternate" type="text/plain" title="LLMs.txt" href="https://fpdf.studyguide.net/llms.txt" />'
+    )
+  );
+  const rootMatch = html.match(/<div id="root">([\s\S]*?)<\/div>\s*<\/body>/i);
+  assert.ok(rootMatch, 'Missing prerendered root markup');
+  assert.ok(rootMatch[1].includes('Edit PDFs, Forms &amp; Screenshots Locally'));
+  assert.ok(!rootMatch[1].includes('llms.txt'), 'Homepage prerender shell must not flash llms.txt text');
+  assert.ok(!rootMatch[1].includes('<ul>'), 'Homepage prerender shell must not flash raw bullet list');
+});
+

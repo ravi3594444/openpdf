@@ -1,4 +1,4 @@
-import type { EditorTool, InspectorTab } from '../pdf/types';
+import type { EditorTool, InspectorTab, SensitivePatternPreset } from '../pdf/types';
 import { TOOL_DEEP_GUIDES } from './toolDeepGuides';
 import type { EditorialGuideSpec } from './editorialGuides';
 
@@ -10,7 +10,11 @@ export type ToolLandingSlug =
   | 'find-replace-pdf'
   | 'fill-pdf-form'
   | 'compress-pdf'
-  | 'merge-pdf';
+  | 'merge-pdf'
+  | 'compress-pdf-under-200kb'
+  | 'remove-password-bank-statement-pdf'
+  | 'redact-ssn-from-pdf'
+  | 'images-to-pdf-under-2mb';
 
 export interface SeoFaqItem {
   question: string;
@@ -42,6 +46,10 @@ export interface ToolLandingSpec {
   targetInspectorTab?: InspectorTab;
   /** Optional compression preset hint */
   targetCompression?: 'original' | 'balanced' | 'compact';
+  /** Optional sensitive pattern detector pre-activated in Find & Redact */
+  targetPatternPreset?: SensitivePatternPreset;
+  /** Keep PDF export mode even when a single image is dropped */
+  forcePdfOutput?: boolean;
   highlights: Array<{ title: string; detail: string }>;
   steps: SeoHowToStep[];
   comparisonRows: Array<{ label: string; folio: string; cloud: string }>;
@@ -633,6 +641,300 @@ export const TOOL_LANDING_SPECS: ToolLandingSpec[] = [
     relatedSlugs: ['compress-pdf', 'sign-pdf', 'redact-pdf'],
     priority: '0.85',
   },
+  {
+    slug: 'compress-pdf-under-200kb',
+    path: '/compress-pdf-under-200kb',
+    navLabel: 'Compress PDF Under 200KB',
+    title: 'Compress PDF Under 200KB for Govt & Exam Portals | FolioPDF',
+    description:
+      'Shrink scanned marksheets, certificates, and IDs under 200KB or 100KB for SSC, UPSC, JEE, NEET, and govt exam portals 100% locally in browser with zero uploads.',
+    h1: 'Compress PDF Under 200KB for Govt & Exam Portals',
+    subtitle:
+      'Pre-configured in Compact mode for strict government exam, scholarship, and university upload limits. Shrink heavy phone scans under 200KB locally with MozJPEG & OxiPNG WebAssembly—zero server uploads.',
+    dropzoneTitle: 'Drop your exam PDF or certificate to shrink under 200KB',
+    dropzoneHint: 'Pre-set to Compact (110 DPI) · Instant KB readout · 100% offline in RAM',
+    acceptAttr: 'application/pdf,.pdf',
+    ctaLabel: 'Select PDF to Shrink Under 200KB',
+    targetTool: 'select',
+    targetInspectorTab: 'export',
+    targetCompression: 'compact',
+    highlights: [
+      {
+        title: 'Pre-Set to Compact Exam Mode',
+        detail:
+          'Opens straight into the Compact export preset with local MozJPEG and QPDF stream optimization so certificate scans hit 100KB–200KB portals cleanly.',
+      },
+      {
+        title: 'Vector-Smart Text Clarity',
+        detail:
+          'Pure digital PDF pages stay crisp vector text while heavy embedded camera images get compressed—keeping roll numbers, QR codes, and seals legible.',
+      },
+      {
+        title: 'Exact KB Readout Before Upload',
+        detail:
+          'See your exact exported kilobyte size right inside the Export tab, crop excess scan borders, or drop blank sheets until the file fits your portal cap.',
+      },
+    ],
+    steps: [
+      {
+        title: 'Drop your marksheet, degree, or application PDF',
+        detail: 'Select the file above. FolioPDF loads it locally in browser memory with Compact compression already armed.',
+      },
+      {
+        title: 'Trim extra margins or blank pages if needed',
+        detail: 'Remove unneeded pages from the left rail or use Crop to strip dark desk borders that waste kilobytes.',
+      },
+      {
+        title: 'Export and verify exact KB size',
+        detail: 'Click Export PDF to save locally and inspect the exact KB total before submitting to your exam portal.',
+      },
+    ],
+    comparisonRows: [
+      { label: 'Marksheet & ID privacy', folio: 'Zero upload — stays on your device', cloud: 'Uploaded to third-party servers' },
+      { label: 'Watermarks on compressed PDF', folio: 'Never — clean official copy', cloud: 'Often stamps vendor footer' },
+      { label: 'Pre-set for tight KB portals', folio: 'Compact preset + crop + page delete', cloud: 'Fixed opaque compressor only' },
+    ],
+    faqs: [
+      {
+        question: 'Can FolioPDF shrink a 2 MB phone-scanned marksheet under 200KB?',
+        answer:
+          'Yes. Single-page and two-page phone scans typically compress from 1.5–4 MB down to 90–190KB using the pre-selected Compact preset combined with local MozJPEG encoding and metadata stripping.',
+      },
+      {
+        question: 'Will my exam certificate barcode or roll number stay readable under 200KB?',
+        answer:
+          'Yes. Compact mode uses 110 DPI with tuned MozJPEG quantization and leaves pure vector text untouched, keeping roll numbers, dates, and official stamps legible on govt portals.',
+      },
+      {
+        question: 'What if my compressed PDF is still slightly above 200KB?',
+        answer:
+          'Delete any unnecessary instruction pages in the left thumbnail sidebar, crop out wide dark desk margins around the scan, and keep Metadata Scrubbing enabled before clicking Export PDF again.',
+      },
+    ],
+    relatedSlugs: ['images-to-pdf-under-2mb', 'compress-pdf', 'unlock-pdf'],
+    priority: '0.88',
+  },
+  {
+    slug: 'remove-password-bank-statement-pdf',
+    path: '/remove-password-bank-statement-pdf',
+    navLabel: 'Unlock Bank Statement PDF',
+    title: 'Remove Password from Bank Statement PDF Locally | FolioPDF',
+    description:
+      'Unlock password-protected bank statements, credit card bills, and salary slips 100% locally using QPDF WebAssembly. Your statement and password never leave RAM.',
+    h1: 'Remove Password from Bank Statement PDF — 100% Local',
+    subtitle:
+      'Decrypt password-protected bank statements, e-passbooks, and loan statements strictly inside browser memory via QPDF WebAssembly. Never upload financial PDFs or birth-date passwords to a cloud website.',
+    dropzoneTitle: 'Drop your locked bank statement PDF to decrypt locally',
+    dropzoneHint: 'QPDF WebAssembly decryption · Password discarded from RAM immediately',
+    acceptAttr: 'application/pdf,.pdf',
+    ctaLabel: 'Select Locked Bank Statement',
+    targetTool: 'select',
+    targetInspectorTab: 'export',
+    highlights: [
+      {
+        title: 'Zero-Upload Financial Decryption',
+        detail:
+          'Cloud unlockers require sending both your raw bank statement and its password (often your DOB or PAN) to a remote server. FolioPDF decrypts strictly in local browser RAM.',
+      },
+      {
+        title: 'Lossless Vector QPDF Output',
+        detail:
+          'Removes open passwords and print/copy restrictions without rasterizing pages, keeping every transaction row searchable and crisp for accountants or visa officers.',
+      },
+      {
+        title: 'Instant Redact & Zero-Trace Wipe',
+        detail:
+          'Optionally black out unrelated transactions or account digits after unlocking, then click Wipe to zeroize financial bytes from memory immediately.',
+      },
+    ],
+    steps: [
+      {
+        title: 'Select your encrypted bank statement',
+        detail: 'Drop the locked PDF above. Your browser never transmits the file over the network.',
+      },
+      {
+        title: 'Enter the statement password locally',
+        detail: 'Type your bank’s unlock code (such as customer ID or date of birth). QPDF WebAssembly decrypts the document right inside your tab.',
+      },
+      {
+        title: 'Export a permanent unlocked copy',
+        detail: 'Click Export PDF to save a clean, password-free statement ready for printing, visa portals, or tax filing.',
+      },
+    ],
+    comparisonRows: [
+      { label: 'Where your bank password goes', folio: 'Nowhere — wiped from local RAM', cloud: 'Transmitted to external server' },
+      { label: 'Transaction text stays searchable?', folio: 'Yes — lossless QPDF decryption', cloud: 'Sometimes rasterized or degraded' },
+      { label: 'Post-unlock memory cleanup', folio: '1-click Zero-Trace RAM Wipe', cloud: 'Server retention unknown' },
+    ],
+    faqs: [
+      {
+        question: 'Is it safe to type my bank statement password into FolioPDF?',
+        answer:
+          'Yes. Decryption runs locally inside your browser using QPDF WebAssembly with zero upload endpoints. You can even disconnect Wi-Fi after loading this page and unlock your statement completely offline.',
+      },
+      {
+        question: 'Why do visa and loan portals reject password-protected bank statements?',
+        answer:
+          'Automated underwriting and visa portals cannot parse encrypted PDF streams. Saving an unlocked copy locally in FolioPDF produces a standard unencrypted PDF that passes portal verification cleanly.',
+      },
+      {
+        question: 'Can I also hide my account balance or unrelated transactions before saving?',
+        answer:
+          'Yes. Once unlocked, press R to draw permanent redaction boxes over sensitive digits or balances—redacted pages are pixel-burned at 2x so hidden figures cannot be extracted.',
+      },
+    ],
+    relatedSlugs: ['unlock-pdf', 'redact-ssn-from-pdf', 'compress-pdf-under-200kb'],
+    priority: '0.88',
+  },
+  {
+    slug: 'redact-ssn-from-pdf',
+    path: '/redact-ssn-from-pdf',
+    navLabel: 'Redact SSN from PDF',
+    title: 'Redact SSN from PDF Without Uploading (Permanent) | FolioPDF',
+    description:
+      'Permanently black out Social Security numbers, EINs, and tax IDs from W-2s, 1040s, and contracts locally. Auto-detects SSNs and pixel-burns pages with zero uploads.',
+    h1: 'Redact SSN & Tax IDs from PDF Without Uploading',
+    subtitle:
+      'Pre-armed with the local SSN & Tax ID detector and true 2x pixel burn-in redaction. Find every Social Security number across all pages in one click and destroy the underlying text layer strictly in browser RAM.',
+    dropzoneTitle: 'Drop a tax return, W-2, or PDF to redact SSNs locally',
+    dropzoneHint: 'Pre-armed with SSN / Tax ID auto-detector · True 2x raster burn-in',
+    acceptAttr: 'application/pdf,.pdf',
+    ctaLabel: 'Select PDF to Redact SSNs',
+    secondaryCtaLabel: 'Try on Sample Contract',
+    targetTool: 'redact',
+    targetInspectorTab: 'find',
+    targetPatternPreset: 'ssn',
+    highlights: [
+      {
+        title: 'SSN & Tax ID Detector Pre-Armed',
+        detail:
+          'Automatically scans every page locally for XXX-XX-XXXX Social Security numbers and XX-XXXXXXX EIN patterns the moment your document opens.',
+      },
+      {
+        title: 'Destroys Text Objects, Not Just Covers Them',
+        detail:
+          'Burns black pixels at 2x resolution onto redacted pages and strips bookmarks, internal link targets, and Info metadata so zero SSN digits survive in PDF internals.',
+      },
+      {
+        title: 'Safe on Upright & Rotated Scans',
+        detail:
+          'Covers full matched runs across upright and 90/270-degree rotated pages so proportional fonts never leak trailing SSN digits outside the black bar.',
+      },
+    ],
+    steps: [
+      {
+        title: 'Open your W-2, 1040, or agreement locally',
+        detail: 'Drop the PDF above. FolioPDF opens with the SSN / Tax ID pattern detector already active in the Find panel.',
+      },
+      {
+        title: 'Click Redact All or draw custom boxes',
+        detail: 'Review every detected SSN match and click Redact All in one click—or press R to black out any handwritten or scanned ID numbers.',
+      },
+      {
+        title: 'Export & verify with Ctrl+F',
+        detail: 'Click Export PDF to pixel-burn redacted pages, then open the saved file and search for your SSN to verify 0 matches remain.',
+      },
+    ],
+    comparisonRows: [
+      { label: 'Unredacted SSN uploaded to cloud?', folio: 'Never — 100% local browser RAM', cloud: 'Unredacted file uploaded first' },
+      { label: 'Auto-find all SSNs across pages', folio: 'Pre-armed 1-click Redact All', cloud: 'Manual box drawing or paid Pro' },
+      { label: 'Selectable text left under black bar?', folio: 'Zero — true 2x raster burn-in', cloud: 'Often still copyable underneath' },
+    ],
+    faqs: [
+      {
+        question: 'Why should I never upload a W-2 or tax return to a cloud PDF redactor?',
+        answer:
+          'Uploading an unredacted tax return sends your complete Social Security number, legal name, address, and income history to a remote server before redaction even begins. Local browser redaction keeps the unredacted file strictly on your own device.',
+      },
+      {
+        question: 'Does the SSN detector catch both dashed SSNs and EINs?',
+        answer:
+          'Yes. The pre-armed SSN / Tax ID detector matches standard Social Security formats (XXX-XX-XXXX) and Employer Identification Numbers (XX-XXXXXXX) across every text page, and you can also click Redact (R) to cover partial or scanned numbers.',
+      },
+      {
+        question: 'Are hidden PDF metadata and bookmarks removed when I redact an SSN?',
+        answer:
+          'Yes. Whenever a document contains redactions, FolioPDF strips hidden Info metadata, document bookmarks, and cross-page link references automatically so no sensitive context leaks in object streams.',
+      },
+    ],
+    relatedSlugs: ['redact-pdf', 'remove-password-bank-statement-pdf', 'fill-pdf-form'],
+    priority: '0.88',
+  },
+  {
+    slug: 'images-to-pdf-under-2mb',
+    path: '/images-to-pdf-under-2mb',
+    navLabel: 'Photos to PDF Under 2MB',
+    title: 'Convert Assignment Photos to PDF Under 2MB Free | FolioPDF',
+    description:
+      'Combine multiple phone photos of handwritten homework, lab sheets, or exam notes into one PDF under 2MB free and offline. Rotate, reorder, and compress locally.',
+    h1: 'Convert Assignment & Exam Photos to PDF Under 2MB',
+    subtitle:
+      'Snap handwritten notes or homework pages on your phone, drop all JPG/PNG/WebP photos at once, reorder or rotate sideways pages, and export one clean PDF pre-set for strict 2MB university and exam portals.',
+    dropzoneTitle: 'Drop or select multiple phone photos to build a compact PDF',
+    dropzoneHint: 'Combines JPG, PNG & WebP · Pre-set to Compact mode · Zero watermarks',
+    acceptAttr: 'image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp',
+    allowMultiple: true,
+    ctaLabel: 'Select Assignment Photos',
+    targetTool: 'select',
+    targetInspectorTab: 'export',
+    targetCompression: 'compact',
+    forcePdfOutput: true,
+    highlights: [
+      {
+        title: 'Multi-Photo Batch Merge in One Step',
+        detail:
+          'Select 2 to 30 phone photos at once to assemble a single multi-page PDF locally—no two-file limits and no slow mobile uploads over campus Wi-Fi.',
+      },
+      {
+        title: 'Pre-Set Under-2MB Compact Compression',
+        detail:
+          'Opens straight into Compact PDF export mode using MozJPEG WebAssembly so a 15 MB stack of phone camera JPEGs shrinks cleanly below strict 2MB LMS limits.',
+      },
+      {
+        title: 'Fix Sideways Scans & Add Page Numbers',
+        detail:
+          'Drag thumbnails to reorder pages, rotate sideways phone shots 90 degrees in one click, and optionally stamp Page 1 of N footers before submitting.',
+      },
+    ],
+    steps: [
+      {
+        title: 'Select all your assignment or note photos',
+        detail: 'Pick multiple JPG, PNG, or WebP photos from your phone or laptop above. Everything stays local in browser RAM.',
+      },
+      {
+        title: 'Reorder and straighten sideways pages',
+        detail: 'Drag pages into exact order in the left sidebar and rotate any sideways photos with one click.',
+      },
+      {
+        title: 'Export one compact PDF under 2MB',
+        detail: 'Click Export PDF (Compact preset is already active) and check the exact exported file size before uploading to your portal.',
+      },
+    ],
+    comparisonRows: [
+      { label: 'Photo count & file-size caps', folio: 'Up to 150 MB local RAM free', cloud: 'Often capped at 5–10 MB free' },
+      { label: 'Upload wait on slow Wi-Fi', folio: '0s — runs locally on device', cloud: 'Slow multi-MB mobile upload' },
+      { label: 'Student submission watermarks', folio: 'Never — clean academic PDF', cloud: 'Common on free phone apps' },
+    ],
+    faqs: [
+      {
+        question: 'How many phone photos can fit into one PDF under 2MB?',
+        answer:
+          'With Compact mode pre-selected, 8 to 15 standard phone photos of handwritten homework or notebook pages typically compress from 20–40 MB down to 0.9–1.9 MB while keeping handwriting and equations easy to read.',
+      },
+      {
+        question: 'Can I mix JPG photos from my phone with a typed PDF cover sheet?',
+        answer:
+          'Yes. After dropping your photos, click Merge PDF in the left thumbnail sidebar to insert a Word (.docx) or PDF cover sheet and drag it to Page 1 before exporting.',
+      },
+      {
+        question: 'Does this work on school Chromebooks and phones without installing an app?',
+        answer:
+          'Yes. FolioPDF runs directly inside Chrome, Safari, Edge, or Firefox with no app install, no sign-up, and no student watermark on your submitted homework.',
+      },
+    ],
+    relatedSlugs: ['compress-pdf-under-200kb', 'merge-pdf', 'fill-pdf-form'],
+    priority: '0.88',
+  },
 ];
 
 export const TOOL_LANDING_BY_SLUG: Record<ToolLandingSlug, ToolLandingSpec> =
@@ -712,12 +1014,12 @@ export function buildStructuredDataJsonLd(params: {
     });
   } else {
     graph.push({
-      '@type': 'WebApplication',
+      '@type': ['SoftwareApplication', 'WebApplication'],
       name: toolSpec ? `FolioPDF — ${toolSpec.navLabel}` : 'FolioPDF',
       url: canonicalUrl,
       image: ogImageUrl,
-      applicationCategory: 'BusinessApplication',
-      operatingSystem: 'All',
+      applicationCategory: 'UtilitiesApplication',
+      operatingSystem: 'Any',
       browserRequirements: 'Requires JavaScript, HTML5 Canvas, and WebAssembly',
       description,
       isAccessibleForFree: true,

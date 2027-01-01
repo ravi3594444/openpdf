@@ -239,10 +239,40 @@ function buildStaticSemanticFallbackHtml(route: SiteRoute): string {
     </main>`;
   }
 
+  if (route === 'editor') {
+    return `<div data-prerendered="editor" style="min-height:100vh;display:flex;flex-direction:column;background:#E6E8EC;font-family:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif;color:#111827;">
+      <header style="height:50px;background:#FFFFFF;border-bottom:1px solid #DCE0E6;padding:0 16px;display:flex;align-items:center;justify-content:space-between;">
+        <div style="display:flex;align-items:center;gap:12px;">
+          <strong style="font-size:16px;letter-spacing:-0.02em;color:#111827;">FolioPDF</strong>
+          <nav aria-label="Primary navigation" style="display:flex;align-items:center;gap:14px;font-size:12px;color:#4B5563;">
+            <a href="/" style="color:#111827;font-weight:600;text-decoration:none;">Editor</a>
+            <a href="/tools" style="color:#4B5563;text-decoration:none;">Tools</a>
+            <a href="/guides" style="color:#4B5563;text-decoration:none;">Guides</a>
+          </nav>
+        </div>
+        <span style="display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:6px;background:#FE6502;color:#FFFFFF;font-size:12px;font-weight:600;">Open</span>
+      </header>
+      <main style="flex:1;display:flex;align-items:center;justify-content:center;padding:32px 16px;">
+        <div style="max-width:576px;width:100%;background:#FFFFFF;border:2px dashed #CBD5E1;border-radius:16px;padding:40px 28px;text-align:center;">
+          <h1 style="margin:0 0 8px;font-size:24px;line-height:1.2;font-weight:700;letter-spacing:-0.02em;color:#111827;">Edit PDFs, Forms &amp; Screenshots Locally</h1>
+          <p style="margin:0 auto 20px;max-width:440px;font-size:14px;line-height:1.6;color:#4B5563;">Drop a PDF, Word (.docx), Excel (.xlsx), or screenshot here — or paste an image with Ctrl+V. Every file stays 100% in browser RAM with zero uploads and no watermarks.</p>
+          <p style="margin:0 0 18px;font-size:11px;color:#6B7280;">Supports PDF, DOCX, XLSX, CSV, Markdown, HTML, TXT, PNG, JPG &amp; WebP · Up to 150 MB locally</p>
+          <nav aria-label="Tools, guides, and trust pages" style="padding-top:16px;border-top:1px solid #E5E7EB;display:flex;flex-wrap:wrap;justify-content:center;gap:12px;font-size:12px;color:#6B7280;">
+            <a href="/tools" style="color:#6B7280;text-decoration:none;">Tools</a>
+            <a href="/guides" style="color:#6B7280;text-decoration:none;">Guides &amp; Comparisons</a>
+            <a href="/security" style="color:#6B7280;text-decoration:none;">Security</a>
+            <a href="/privacy" style="color:#6B7280;text-decoration:none;">Privacy</a>
+            <a href="/terms" style="color:#6B7280;text-decoration:none;">Terms</a>
+          </nav>
+        </div>
+      </main>
+    </div>`;
+  }
+
   return `<main data-prerendered="${escapeHtml(route)}" style="max-width:860px;margin:32px auto;padding:24px;font-family:system-ui,-apple-system,sans-serif;color:#111827;background:#fff;border:1px solid #dce0e6;border-radius:12px;">
     <h1>${escapeHtml(meta.title)}</h1>
     <p>${escapeHtml(meta.description)}</p>
-    <nav aria-label="FolioPDF routes"><ul><li><a href="/">PDF &amp; Screenshot Editor</a></li><li><a href="/tools">Local PDF Tools</a></li><li><a href="/guides">Guides &amp; Comparisons</a></li>${navLinks}<li><a href="/privacy">Privacy Policy</a></li><li><a href="/terms">Terms &amp; Conditions</a></li><li><a href="/security">Security</a></li><li><a href="/llms.txt">llms.txt</a></li></ul></nav>
+    <nav aria-label="FolioPDF routes"><ul><li><a href="/">PDF &amp; Screenshot Editor</a></li><li><a href="/tools">Local PDF Tools</a></li><li><a href="/guides">Guides &amp; Comparisons</a></li>${navLinks}<li><a href="/privacy">Privacy Policy</a></li><li><a href="/terms">Terms &amp; Conditions</a></li><li><a href="/security">Security</a></li></ul></nav>
   </main>`;
 }
 
@@ -283,6 +313,11 @@ export function renderPrerenderedRouteHtml(params: {
     if (normalizedOrigin) {
       html = replaceMetaTag(html, 'property', 'og:url', canonicalUrl);
       html = upsertLinkRel(html, 'canonical', canonicalUrl);
+    }
+    const llmsHref = buildAbsoluteUrl('/llms.txt', normalizedOrigin);
+    const llmsLinkTag = `<link rel="alternate" type="text/plain" title="LLMs.txt" href="${escapeHtml(llmsHref)}" />`;
+    if (!/rel=["']alternate["'][^>]*llms\.txt/i.test(html)) {
+      html = html.replace('</head>', `    ${llmsLinkTag}\n  </head>`);
     }
 
     const jsonLd = buildStructuredDataJsonLd({

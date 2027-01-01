@@ -2486,7 +2486,11 @@ export default function App() {
   };
 
   const openUniversalLocalFile = useCallback(
-    async (file: File, mode: 'replace' | 'merge') => {
+    async (
+      file: File,
+      mode: 'replace' | 'merge',
+      options?: { forcePdfOutput?: boolean }
+    ) => {
       if (file.size === 0 || file.size > MAX_LOCAL_FILE_BYTES) {
         setDocumentError(
           classifyDocumentLoadError({
@@ -2509,12 +2513,13 @@ export default function App() {
         if (converted.pdfBytes !== rawBytes) {
           rawBytes.fill(0);
         }
+        const effectiveFormat = options?.forcePdfOutput ? 'pdf' : converted.sourceFormat;
         const displayName =
-          converted.sourceFormat === 'image' ? file.name : converted.suggestedPdfName;
+          effectiveFormat === 'image' ? file.name : converted.suggestedPdfName;
         if (mode === 'replace') {
           clipboardAnnotationRef.current = null;
-          setSourceDocumentFormat(converted.sourceFormat);
-        } else if (converted.sourceFormat !== 'image') {
+          setSourceDocumentFormat(effectiveFormat);
+        } else if (effectiveFormat !== 'image') {
           setSourceDocumentFormat('pdf');
         }
         const loaded = await loadPdfDocumentBytes(converted.pdfBytes, displayName, mode);
@@ -2525,9 +2530,11 @@ export default function App() {
         navigateToRoute('editor');
         if (mode === 'replace') {
           flashNotice(
-            converted.sourceFormat === 'pdf'
-              ? `Opened ${file.name} locally.`
-              : converted.sourceFormat === 'image'
+            effectiveFormat === 'pdf'
+              ? converted.sourceFormat === 'image'
+                ? `Converted ${file.name} into a local PDF — ready to compress or export.`
+                : `Opened ${file.name} locally.`
+              : effectiveFormat === 'image'
                 ? `Opened ${file.name} locally — scanning screenshot text automatically...`
                 : `Converted ${converted.sourceFormatLabel} locally — ready to edit, redact, or release in any format.`
           );
@@ -2561,6 +2568,13 @@ export default function App() {
     if (spec.targetCompression) {
       setCompressionPreset(spec.targetCompression);
     }
+    if (spec.targetPatternPreset) {
+      setSearchQuery('');
+      setActivePatternPreset(spec.targetPatternPreset);
+    }
+    if (spec.forcePdfOutput) {
+      setSourceDocumentFormat('pdf');
+    }
     if (spec.targetInspectorTab) {
       setInspectorTab(spec.targetInspectorTab);
       if (typeof window !== 'undefined' && window.innerWidth >= 1120) {
@@ -2572,21 +2586,25 @@ export default function App() {
   const handleToolLandingPickFiles = useCallback(
     async (files: File[], spec: ToolLandingSpec) => {
       if (files.length === 0) return;
-      applyToolLandingIntent(spec);
-      await openUniversalLocalFile(files[0], 'replace');
+      const loadOptions = spec.forcePdfOutput ? { forcePdfOutput: true } : undefined;
+      await openUniversalLocalFile(files[0], 'replace', loadOptions);
       for (let i = 1; i < files.length; i += 1) {
-        await openUniversalLocalFile(files[i], 'merge');
+        await openUniversalLocalFile(files[i], 'merge', loadOptions);
       }
+      applyToolLandingIntent(spec);
     },
     [applyToolLandingIntent, openUniversalLocalFile]
   );
 
   const handleToolLandingTrySample = useCallback(
     (spec: ToolLandingSpec) => {
-      applyToolLandingIntent(spec);
       if (pages.length === 0) {
-        void loadSampleDocument().then(() => navigateToRoute('editor'));
+        void loadSampleDocument().then(() => {
+          applyToolLandingIntent(spec);
+          navigateToRoute('editor');
+        });
       } else {
+        applyToolLandingIntent(spec);
         navigateToRoute('editor');
       }
       flashNotice(`Ready for ${spec.navLabel} — working locally on sample contract.`);

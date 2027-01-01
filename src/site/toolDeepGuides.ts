@@ -625,4 +625,281 @@ export const TOOL_DEEP_GUIDES: Record<ToolLandingSlug, ToolDeepGuide> = {
       },
     ],
   },
+  'compress-pdf-under-200kb': {
+    technicalHeading: 'How to reliably hit 200KB and 100KB govt exam PDF limits without blurry text',
+    technicalSections: [
+      {
+        heading: 'Why exam portals reject normal smartphone scans',
+        body: 'Modern smartphone cameras shoot 12-megapixel images at 3,000 by 4,000 pixels, creating 3 MB to 6 MB PDFs for a single A4 certificate. Government recruitment portals like SSC, UPSC, IBPS, GATE, NEET, and state scholarship systems enforce strict 100KB to 200KB caps to keep archival servers lightweight. Uploading those massive files to cloud compressors wastes mobile data and exposes your official marksheets, birth certificates, and caste or domicile certificates to unknown third-party storage buckets.',
+      },
+      {
+        heading: 'How FolioPDF Compact mode shrinks files cleanly in local WebAssembly',
+        body: 'Opening this dedicated route pre-arms Compact compression (110 DPI with locally compiled MozJPEG WebAssembly encoding and QPDF object-stream optimization). Instead of blindly blurring sharp text, FolioPDF preserves pure digital vector pages as lightweight vector streams while re-encoding heavy raster camera pages at balanced chroma subsampling. Unnecessary XMP metadata, embedded preview thumbnails, and duplicate font dictionaries are also stripped so every kilobyte goes strictly toward legible text and seals.',
+      },
+      {
+        heading: 'Two extra tricks when a stubborn scan sits at 230KB',
+        body: 'If a colorful multi-stamp certificate exports just above your portal limit at 220KB to 260KB, dark wooden desks or bedsheets visible around the paper edges are usually eating 30% of the JPEG budget. Switch to the Crop tool to trim tight around the white document border, delete any extra instruction or cover pages from the left thumbnail sidebar, and export again—most single-page scans immediately drop comfortably below 150KB.',
+      },
+    ],
+    useCases: [
+      {
+        title: 'SSC, UPSC, IBPS & state PSC certificate uploads',
+        detail: 'Shrink 10th/12th marksheets, graduation degrees, and category certificates under strict 100KB–200KB recruitment portal limits without leaving your browser.',
+      },
+      {
+        title: 'JEE, NEET, CUET & GATE counseling verification',
+        detail: 'Keep admit cards, scorecards, and migration certificates sharp enough for online document verification officers while staying under portal caps.',
+      },
+      {
+        title: 'Scholarship, passport & visa portal attachments',
+        detail: 'Meet rigid government upload thresholds for income certificates, domicile proofs, and sponsorship letters without exposing personal documents to remote servers.',
+      },
+      {
+        title: 'University admission & transfer packets',
+        detail: 'Trim dark scan edges, remove blank reverse sides, and produce crisp compact PDFs that upload reliably even over weak campus connections.',
+      },
+    ],
+    troubleshooting: [
+      {
+        problem: 'A 3-page scanned PDF is still 320KB in Compact mode.',
+        solution: 'Use the left thumbnail rail to verify no blank separator pages slipped in, crop tight around paper edges on each page, or use Tools → Split to upload only the exact required certificate pages.',
+      },
+      {
+        problem: 'My downloaded digital e-marksheet barely shrank at all.',
+        solution: 'Digitally generated vector PDFs from Digilocker or university portals are already compact (often 45KB–120KB). Leave them in Original or Balanced mode so crisp vector text is preserved verbatim.',
+      },
+      {
+        problem: 'The exam portal says my filename has invalid characters.',
+        solution: 'Click the filename box in the FolioPDF top bar and rename the document using simple letters and hyphens (for example, class-12-marksheet.pdf) before exporting.',
+      },
+    ],
+    shortcuts: [
+      { keys: 'Ctrl + S', action: 'Export compressed PDF locally' },
+      { keys: 'C', action: 'Crop dark borders to save extra KB' },
+      { keys: 'Ctrl + Z', action: 'Undo crop or page deletion' },
+      { keys: 'Ctrl + 0', action: 'Inspect text clarity at 100% zoom' },
+    ],
+    extraFaqs: [
+      {
+        question: 'Does compressing under 200KB work offline once this page loads?',
+        answer: 'Yes. Both MozJPEG WebAssembly and QPDF WebAssembly execute strictly inside your browser tab, so you can shrink exam certificates even after turning off Wi-Fi.',
+      },
+      {
+        question: 'Can I compress a password-protected Digilocker or board marksheet under 200KB?',
+        answer: 'Yes. Drop the locked PDF here, enter its password locally in browser memory, and export a clean unlocked copy compressed under 200KB in one workflow.',
+      },
+      {
+        question: 'Does FolioPDF add any footer or watermark to compressed exam certificates?',
+        answer: 'Never. Your exported PDF contains strictly your document pages with zero watermarks, zero branding stamps, and optional metadata scrubbing.',
+      },
+    ],
+  },
+  'remove-password-bank-statement-pdf': {
+    technicalHeading: 'How local QPDF WebAssembly removes bank statement passwords safely',
+    technicalSections: [
+      {
+        heading: 'Why bank statement passwords are high-value personal data',
+        body: 'Banks routinely lock monthly e-statements, credit card bills, and salary payslips with formulas derived from your legal name, date of birth, PAN, account suffix, or customer ID. When you upload both that encrypted PDF and its password to an online PDF unlocker, you hand an external server your full financial transaction history alongside personal identity clues that can be abused across other accounts. Processing decryption strictly inside your own browser eliminates that third-party upload risk completely, even on shared Wi-Fi.',
+      },
+      {
+        heading: 'True vector decryption with QPDF WebAssembly (no blurry re-printing)',
+        body: 'FolioPDF bundles QPDF compiled to WebAssembly directly inside an isolated browser worker. When you drop an encrypted statement and enter your authorized open password, QPDF decrypts AES-128, AES-256 (R6), or RC4 encryption dictionaries locally in RAM while keeping every font, vector table border, and transaction string intact. Unlike browser Print-to-PDF workarounds that flatten text layers, break copy-paste, or inflate file sizes, your unlocked statement remains crisp, lightweight, and fully searchable for accounting software.',
+      },
+      {
+        heading: 'Combine local unlock with redaction and instant RAM zeroization',
+        body: 'Once your bank statement is unlocked in FolioPDF, you can immediately delete promotional cover pages, black out unrelated card digits or sensitive transactions using permanent 2x raster redaction, and export a clean copy for visa, rental, or mortgage verification. Afterward, click Wipe in the top bar to overwrite the in-memory PDF byte buffers with zeros before closing your browser.',
+      },
+    ],
+    useCases: [
+      {
+        title: 'Home loan, mortgage & rental income proof',
+        detail: 'Remove passwords from six consecutive monthly bank statements locally and merge them into one clean, portal-ready PDF packet.',
+      },
+      {
+        title: 'Schengen, UK, US & student visa financial packets',
+        detail: 'Unlock e-statements and fixed-deposit certificates offline so embassy upload portals accept them without decryption errors.',
+      },
+      {
+        title: 'Accounting, CA review & tax filing',
+        detail: 'Unlock credit card statements, demat holdings, and Form 16 / payslip PDFs locally before sending clean copies to your tax preparer.',
+      },
+      {
+        title: 'Printing owner-locked financial receipts',
+        detail: 'Strip print-blocking owner permissions automatically the moment you drop a restricted receipt—no password needed when the file opens normally.',
+      },
+    ],
+    troubleshooting: [
+      {
+        problem: 'My bank password fails even though I typed my birth date correctly.',
+        solution: 'Check whether your bank expects uppercase letters for your name prefix (for example, FIRST4 + DDMM) and ensure there are no trailing spaces copied from email.',
+      },
+      {
+        problem: 'I need to combine 6 unlocked monthly statements into one single PDF.',
+        solution: 'Unlock the first month here, then click Merge PDF in the left sidebar to append months 2 through 6—FolioPDF prompts locally for each locked statement as you add it.',
+      },
+      {
+        problem: 'The unlocked statement is too large for a 5 MB loan portal.',
+        solution: 'Switch the Export preset from Original to Balanced before clicking Export PDF to keep transaction numbers crisp while trimming embedded bank logos and graphics.',
+      },
+    ],
+    shortcuts: [
+      { keys: 'Enter', action: 'Submit password in local unlock prompt' },
+      { keys: 'R', action: 'Redact sensitive account digits before saving' },
+      { keys: 'Ctrl + S', action: 'Export permanently unlocked PDF' },
+      { keys: 'Ctrl + P', action: 'Print unlocked statement directly' },
+    ],
+    extraFaqs: [
+      {
+        question: 'Does FolioPDF store or log my bank password anywhere?',
+        answer: 'No. Your password is passed strictly to the in-browser QPDF WebAssembly worker in RAM, never sent over the network, and discarded immediately once decryption finishes.',
+      },
+      {
+        question: 'Can this tool bypass a forgotten bank statement password?',
+        answer: 'No. Modern AES-256 PDF encryption cannot be guessed or cracked without the authorized open password. You must enter the valid password supplied by your bank; owner-only print/edit locks unlock automatically.',
+      },
+      {
+        question: 'Will my unlocked statement still let me copy transaction numbers or export to Excel/CSV?',
+        answer: 'Yes. Because QPDF decrypts the PDF structure losslessly, all text runs remain intact so you can search, copy, redact, or export tables to CSV/XLSX locally.',
+      },
+    ],
+  },
+  'redact-ssn-from-pdf': {
+    technicalHeading: 'How automated local SSN & Tax ID redaction prevents identity leaks',
+    technicalSections: [
+      {
+        heading: 'Why W-2s, 1040s, and pay stubs leak SSNs in ordinary PDF editors',
+        body: 'People frequently try to hide a Social Security number on a tax return or employment verification letter by dropping a black rectangle or white box over the digits in a standard PDF viewer. Because PDF files store text and vector drawings in separate content-stream layers, those nine digits remain sitting right underneath the black rectangle—fully discoverable via Ctrl+F, copy-paste, or automated scraping scripts used by identity thieves.',
+      },
+      {
+        heading: 'Pre-armed local SSN / EIN detection across multi-page returns',
+        body: 'Launching FolioPDF from this route automatically arms the SSN / Tax ID pattern detector inside the Find & Redact panel. The moment you drop your W-2, 1099, 1040, or HR packet, FolioPDF scans every text run locally in RAM for XXX-XX-XXXX and XX-XXXXXXX tax identifier patterns—including upright and rotated pages—and lets you mark every occurrence across the entire PDF in a single Redact All click.',
+      },
+      {
+        heading: 'Fail-closed 2x pixel burn-in with metadata and link isolation',
+        body: 'During export, every page carrying a redaction box is rendered to an isolated 2x bitmap with solid opaque black pixels burned straight over the marked coordinates. The original text stream, form field values, sticky-note annotations, document bookmarks, cross-page link references, and Author/Title metadata are stripped automatically so neither PyMuPDF nor qpdf can extract a single hidden digit.',
+      },
+    ],
+    useCases: [
+      {
+        title: 'Rental applications & landlord income checks',
+        detail: 'Permanently remove your full SSN from W-2s, 1040 tax transcripts, and pay stubs while leaving employer names and gross income clearly visible.',
+      },
+      {
+        title: 'Financial aid, scholarship & FAFSA verification',
+        detail: 'Sanitize parent and student SSNs on tax copies before sharing documents with external scholarship committees or advisors.',
+      },
+      {
+        title: 'HR onboarding & I-9 / background-check packets',
+        detail: 'Redact tax IDs, dependent SSNs, and bank routing numbers locally on any work laptop without uploading employee records to third-party cloud tools.',
+      },
+      {
+        title: 'Legal exhibits, divorce filings & public records',
+        detail: 'Strip SSNs, TINs, and financial account numbers across 50-page filings cleanly with full-run coverage on both upright and rotated pages.',
+      },
+    ],
+    troubleshooting: [
+      {
+        problem: 'My W-2 is a scanned image so the SSN detector found 0 automatic matches.',
+        solution: 'Click Scan Page (Local OCR) in the right panel to extract text locally on your device, or simply drag boxes over the SSN directly with the Redact tool (R)—both burn pixels permanently.',
+      },
+      {
+        problem: 'My document masks the first five digits (XXX-XX-1234) and I want to hide the last four too.',
+        solution: 'Type the last four digits into the Find search box and click Redact All, or draw a quick Redact box (R) over the partial number.',
+      },
+      {
+        problem: 'I want to double-check no hidden digits remain before emailing my landlord.',
+        solution: 'Open the exported PDF in Chrome or Apple Preview, press Ctrl+F, type any four digits of your SSN, and drag your cursor across the black bars—zero matches and zero selectable text will appear.',
+      },
+    ],
+    shortcuts: [
+      { keys: 'R', action: 'Draw manual permanent redaction box' },
+      { keys: 'Ctrl + F', action: 'Jump to Find & SSN pattern detector' },
+      { keys: 'Ctrl + Z', action: 'Undo a Redact All batch atomically' },
+      { keys: 'Ctrl + S', action: 'Export pixel-burned redacted PDF' },
+    ],
+    extraFaqs: [
+      {
+        question: 'Does Redact SSN work on multi-page IRS 1040 tax returns?',
+        answer: 'Yes. The pre-armed SSN / Tax ID detector scans every page of a multi-page return locally and marks every occurrence across all pages with one click on Redact All.',
+      },
+      {
+        question: 'What happens to fillable form fields that contain my SSN?',
+        answer: 'Any page that has a redaction box is completely flattened and pixel-burned at 2x resolution, discarding interactive form widgets and their underlying values on that page permanently.',
+      },
+      {
+        question: 'Should I click Wipe after redacting my tax return on a shared computer?',
+        answer: 'Yes. Clicking Wipe in the top bar overwrites the original in-memory PDF buffers with zeros and clears session state immediately while leaving your downloaded file untouched.',
+      },
+    ],
+  },
+  'images-to-pdf-under-2mb': {
+    technicalHeading: 'How to turn phone homework & note photos into one crisp PDF under 2MB',
+    technicalSections: [
+      {
+        heading: 'Why raw phone photos blow past 2MB university & LMS upload caps',
+        body: 'Taking just six photos of handwritten math derivations or lab sheets on an iPhone or Android camera easily creates 18 MB to 30 MB of image data. Learning management systems like Google Classroom, Moodle, Canvas, Blackboard, and exam submission portals frequently cap single submissions at 2MB or 5MB—leaving students scrambling minutes before deadlines with ad-heavy mobile scanner apps that stamp giant watermarks across every page.',
+      },
+      {
+        heading: 'Local multi-photo assembly + Compact MozJPEG WebAssembly compression',
+        body: 'This route opens straight into multi-image PDF mode with Compact compression pre-selected. Drop all your JPG, PNG, or WebP photos together and FolioPDF normalizes each page cleanly onto standard printable dimensions, lets you drag thumbnails into exact page order, rotate sideways shots in one click, and re-encode the combined packet locally via MozJPEG WebAssembly—shrinking 25 MB of phone shots down below 2MB right inside your browser.',
+      },
+      {
+        heading: 'Keep handwritten ink and equations sharp while cutting wasted bytes',
+        body: 'For the cleanest possible handwritten PDFs under 2MB, photograph pages in even daylight on a flat surface so shadows do not waste compression bitrate. If a 20-page lab notebook still exports slightly over 2MB, crop away table margins around the notebook edges or split appendices into a second file cleanly using the Tools tab.',
+      },
+    ],
+    useCases: [
+      {
+        title: 'Handwritten homework & math problem sets',
+        detail: 'Combine 5 to 15 phone snapshots of notebook pages into one properly ordered, watermark-free PDF under 2MB for Canvas, Moodle, or Google Classroom.',
+      },
+      {
+        title: 'Science lab manuals & drawn diagrams',
+        detail: 'Merge typed Word cover pages with photographed circuit diagrams, graphs, and lab observations in a single unified PDF submission.',
+      },
+      {
+        title: 'Take-home exam answer booklets',
+        detail: 'Number every sheet automatically (Page 1 of N), rotate upside-down camera snaps, and verify exact file size before hitting submit.',
+      },
+      {
+        title: 'ID & document application bundles',
+        detail: 'Combine front-and-back photos of student IDs, fee receipts, and admission letters into one lightweight PDF strictly offline.',
+      },
+    ],
+    troubleshooting: [
+      {
+        problem: 'Some of my phone photos imported sideways in landscape orientation.',
+        solution: 'Click the Rotate icon beneath each sideways thumbnail in the left Pages sidebar to turn it upright 90 degrees before exporting.',
+      },
+      {
+        problem: 'My 18-photo assignment exported at 2.4 MB and the portal limit is 2.0 MB.',
+        solution: 'Use the Crop tool to trim dark desk edges around the notebook paper on large pages, and make sure Compact mode is selected in Export—cutting unneeded borders typically trims 20%–35% immediately.',
+      },
+      {
+        problem: 'I selected photos in the wrong order on my phone.',
+        solution: 'Drag any page card up or down in the left Pages sidebar to rearrange your assignment into exact sequence before clicking Export PDF.',
+      },
+    ],
+    shortcuts: [
+      { keys: 'Drag', action: 'Reorder photo pages in left sidebar' },
+      { keys: 'C', action: 'Crop excess desk margins around notes' },
+      { keys: 'Ctrl + S', action: 'Export combined compact PDF locally' },
+      { keys: 'Ctrl + Z', action: 'Undo page reorder, rotation, or crop' },
+    ],
+    extraFaqs: [
+      {
+        question: 'Can I convert HEIC or WebP phone screenshots alongside JPG photos?',
+        answer: 'FolioPDF natively converts PNG, JPG, JPEG, and WebP photos locally inside the browser. If your iPhone saves HEIC files, set Camera → Formats → Most Compatible or share as JPG first.',
+      },
+      {
+        question: 'Will my handwritten pages be cropped or stretched awkwardly?',
+        answer: 'No. FolioPDF scales every photo proportionally onto clean PDF sheets with zero distortion so margins, equations, and page numbers stay intact.',
+      },
+      {
+        question: 'Do I need to sign up or install an app to combine assignment photos?',
+        answer: 'No sign-up, no app download, and zero daily limits—everything runs locally in your browser with no watermarks on your homework.',
+      },
+    ],
+  },
 };
+

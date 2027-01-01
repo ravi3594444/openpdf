@@ -87,21 +87,30 @@ export const EDITORIAL_GUIDE_SPECS: EditorialGuideSpec[] = [
       ],
       rows: [
         {
-          feature: 'Where your PDF is processed',
+          feature: 'Server upload required?',
           values: [
-            '100% local in browser RAM (zero file uploads)',
+            'No — 100% local in browser RAM (works offline)',
             'Desktop app local; Acrobat Web uploads to Adobe Cloud',
-            'Uploaded to remote cloud servers',
-            'Uploaded to remote cloud servers',
+            'Yes — uploaded to remote cloud servers',
+            'Yes — uploaded to remote cloud servers',
           ],
         },
         {
-          feature: 'Free daily task limit & watermarks',
+          feature: 'Price',
           values: [
-            'Unlimited free exports, zero watermarks, no sign-up',
-            'Paid subscription required after trial for editing/redaction',
-            'Strict free daily task cap; Pro plan for unlimited use',
-            'Free tier has file-size/batch limits; Pro required for editing/OCR',
+            '$0 Free (no account, no trial, no watermark)',
+            '~$19.99–$29.99/mo subscription after trial',
+            'Free capped tier; ~$12/mo Pro for unlimited use',
+            'Free capped tier; ~$7/mo Premium for editing & OCR',
+          ],
+        },
+        {
+          feature: 'File size limit & daily cap',
+          values: [
+            'Up to 150 MB local RAM · Unlimited tasks, zero watermarks',
+            'Large desktop files · Paid subscription required to edit',
+            'Strict free daily task & file-size caps',
+            'Free file-size & batch caps; Pro required for heavy jobs',
           ],
         },
         {
